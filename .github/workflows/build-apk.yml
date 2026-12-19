@@ -37,6 +37,16 @@ jobs:
           unzip -q deplus.zip -d "$RUNNER_TEMP/deplus-android"
           cd "$RUNNER_TEMP/deplus-android"
           chmod +x gradlew
+          keytool -genkeypair -noprompt \
+            -keystore debug.keystore \
+            -storetype JKS \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
           ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
