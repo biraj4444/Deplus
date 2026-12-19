@@ -1,11 +1,10 @@
-<div align="center">
+# Deplus Android APK
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+The Android project is stored in [`deplus.zip`](deplus.zip). GitHub Actions builds
+the debug APK on pushes and pull requests to `main`, and can also be started
+manually from the **Actions** tab with **Build Android APK**.
 
-  <h1>Built with AI Studio</h2>
-
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+To download the APK, open a successful workflow run and download the
+`deplus-debug-apk` artifact. Extract the artifact and install the APK on an
+Android device. This is a debug-signed APK, intended for testing and direct
+installation rather than Play Store publishing.
