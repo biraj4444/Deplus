@@ -1,0 +1,6 @@
+{
+  "name": "PocketScreen",
+  "description": "Android-style virtual display workspace with a full multi-tab in-screen browser, YouTube web player, Gmail hub, photo gallery & zoom viewer, SAF file explorer, notes, calculator, clock, and installed apps drawer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

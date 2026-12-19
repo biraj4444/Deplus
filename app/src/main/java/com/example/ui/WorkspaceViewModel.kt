@@ -1,0 +1,352 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.BookmarkItem
+import com.example.data.BrowserTab
+import com.example.data.HistoryItem
+import com.example.data.NoteItem
+import com.example.data.SafCrumb
+import com.example.data.SafFileItem
+import com.example.data.SafFolderRoot
+import com.example.data.ScreenAppId
+import com.example.data.WorkspaceRepository
+import com.example.data.WorkspaceUiState
+import com.example.data.normalizeUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
+
+    val repository = WorkspaceRepository(application.applicationContext)
+
+    private val firstTab = BrowserTab(title = "Google", url = "https://www.google.com")
+    private val initialRoots = repository.loadSafRoots()
+
+    private val _uiState = MutableStateFlow(
+        WorkspaceUiState(
+            isFramedMode = repository.isFramedMode(),
+            deviceStatus = repository.readDeviceStatus(),
+            browserTabs = listOf(firstTab),
+            activeBrowserTabId = firstTab.id,
+            bookmarks = repository.loadBookmarks(),
+            history = repository.loadHistory(),
+            notes = repository.loadNotes(),
+            safRoots = initialRoots,
+            activeSafRoot = initialRoots.firstOrNull()
+        )
+    )
+    val uiState: StateFlow<WorkspaceUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) { repository.queryInstalledApps() }
+            _uiState.update { it.copy(installedApps = apps) }
+            initialRoots.firstOrNull()?.let { openSafRoot(it) }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                _uiState.update { it.copy(deviceStatus = repository.readDeviceStatus()) }
+                delay(15_000L)
+            }
+        }
+    }
+
+    fun launchScreenApp(appId: ScreenAppId) {
+        _uiState.update { state ->
+            val updatedOpen = (listOf(appId) + state.openApps.filterNot { it == appId }).distinct()
+            state.copy(
+                activeApp = appId,
+                openApps = updatedOpen,
+                showRecents = false,
+                showQuickSettings = false
+            )
+        }
+    }
+
+    fun goHome() {
+        _uiState.update {
+            it.copy(
+                activeApp = null,
+                showRecents = false,
+                showQuickSettings = false
+            )
+        }
+    }
+
+    fun toggleRecents() {
+        _uiState.update {
+            it.copy(
+                showRecents = !it.showRecents,
+                showQuickSettings = false
+            )
+        }
+    }
+
+    fun toggleQuickSettings() {
+        _uiState.update {
+            it.copy(
+                showQuickSettings = !it.showQuickSettings,
+                showRecents = false
+            )
+        }
+    }
+
+    fun toggleFramedMode() {
+        val next = !_uiState.value.isFramedMode
+        repository.setFramedMode(next)
+        _uiState.update { it.copy(isFramedMode = next) }
+    }
+
+    fun closeOpenApp(appId: ScreenAppId) {
+        _uiState.update { state ->
+            val remaining = state.openApps.filterNot { it == appId }
+            val nextActive = if (state.activeApp == appId) null else state.activeApp
+            state.copy(
+                openApps = remaining,
+                activeApp = nextActive,
+                showRecents = if (remaining.isEmpty()) false else state.showRecents
+            )
+        }
+    }
+
+    fun closeAllOpenApps() {
+        _uiState.update {
+            it.copy(
+                openApps = emptyList(),
+                activeApp = null,
+                showRecents = false
+            )
+        }
+        showMessage("Closed all open windows")
+    }
+
+    fun openUrlInBrowser(rawUrl: String, inNewTab: Boolean = false) {
+        val url = normalizeUrl(rawUrl)
+        _uiState.update { state ->
+            val tabs = if (inNewTab || state.browserTabs.isEmpty()) {
+                val newTab = BrowserTab(title = url.substringAfter("://").substringBefore('/'), url = url)
+                state.browserTabs + newTab to newTab.id
+            } else {
+                val updated = state.browserTabs.map {
+                    if (it.id == state.activeBrowserTabId) it.copy(url = url, title = url.substringAfter("://").substringBefore('/'))
+                    else it
+                }
+                updated to state.activeBrowserTabId
+            }
+            val openApps = (listOf(ScreenAppId.BROWSER) + state.openApps.filterNot { it == ScreenAppId.BROWSER }).distinct()
+            state.copy(
+                browserTabs = tabs.first,
+                activeBrowserTabId = tabs.second,
+                activeApp = ScreenAppId.BROWSER,
+                openApps = openApps,
+                showRecents = false,
+                showQuickSettings = false
+            )
+        }
+    }
+
+    fun createBrowserTab(url: String = "https://www.google.com") {
+        val newTab = BrowserTab(title = "New Tab", url = url)
+        _uiState.update {
+            it.copy(
+                browserTabs = it.browserTabs + newTab,
+                activeBrowserTabId = newTab.id
+            )
+        }
+    }
+
+    fun selectBrowserTab(tabId: String) {
+        _uiState.update { it.copy(activeBrowserTabId = tabId) }
+    }
+
+    fun closeBrowserTab(tabId: String) {
+        _uiState.update { state ->
+            val remaining = state.browserTabs.filterNot { it.id == tabId }
+            if (remaining.isEmpty()) {
+                val fresh = BrowserTab(title = "Google", url = "https://www.google.com")
+                state.copy(browserTabs = listOf(fresh), activeBrowserTabId = fresh.id)
+            } else {
+                val nextActive = if (state.activeBrowserTabId == tabId) remaining.last().id else state.activeBrowserTabId
+                state.copy(browserTabs = remaining, activeBrowserTabId = nextActive)
+            }
+        }
+    }
+
+    fun toggleBrowserDesktopMode(tabId: String) {
+        _uiState.update { state ->
+            state.copy(
+                browserTabs = state.browserTabs.map {
+                    if (it.id == tabId) it.copy(isDesktopMode = !it.isDesktopMode) else it
+                }
+            )
+        }
+    }
+
+    fun onBrowserPageFinished(tabId: String, title: String, url: String) {
+        if (url.isBlank()) return
+        val cleanTitle = title.ifBlank { url.substringAfter("://").substringBefore('/') }
+        _uiState.update { state ->
+            val updatedTabs = state.browserTabs.map {
+                if (it.id == tabId) it.copy(title = cleanTitle, url = url) else it
+            }
+            val newHistory = (listOf(HistoryItem(cleanTitle, url, System.currentTimeMillis())) +
+                state.history.filterNot { it.url == url }).take(40)
+            repository.saveHistory(newHistory)
+            state.copy(browserTabs = updatedTabs, history = newHistory)
+        }
+    }
+
+    fun addBookmark(title: String, url: String) {
+        val safeUrl = normalizeUrl(url)
+        val cleanTitle = title.ifBlank { safeUrl.substringAfter("://").substringBefore('/') }
+        _uiState.update { state ->
+            val updated = (listOf(BookmarkItem(cleanTitle, safeUrl, "Saved")) +
+                state.bookmarks.filterNot { it.url == safeUrl }).take(24)
+            repository.saveBookmarks(updated)
+            state.copy(bookmarks = updated, snackbarMessage = "Bookmarked $cleanTitle")
+        }
+    }
+
+    fun clearBrowserHistory() {
+        repository.saveHistory(emptyList())
+        _uiState.update { it.copy(history = emptyList(), snackbarMessage = "Browsing history cleared") }
+    }
+
+    // Photos
+    fun addPhotos(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(selectedPhotos = (uris + state.selectedPhotos).distinct())
+        }
+    }
+
+    fun removePhoto(uri: Uri) {
+        _uiState.update { state ->
+            state.copy(selectedPhotos = state.selectedPhotos.filterNot { it == uri })
+        }
+    }
+
+    // Notes
+    fun saveNote(existingId: String?, title: String, content: String) {
+        if (title.isBlank() && content.isBlank()) return
+        _uiState.update { state ->
+            val updated = if (existingId == null) {
+                listOf(NoteItem(title = title.ifBlank { "Untitled" }, content = content)) + state.notes
+            } else {
+                state.notes.map {
+                    if (it.id == existingId) it.copy(
+                        title = title.ifBlank { "Untitled" },
+                        content = content,
+                        updatedAtMs = System.currentTimeMillis()
+                    ) else it
+                }
+            }.sortedByDescending { it.pinned }
+            repository.saveNotes(updated)
+            state.copy(notes = updated)
+        }
+    }
+
+    fun togglePinNote(noteId: String) {
+        _uiState.update { state ->
+            val updated = state.notes.map {
+                if (it.id == noteId) it.copy(pinned = !it.pinned) else it
+            }.sortedWith(compareByDescending<NoteItem> { it.pinned }.thenByDescending { it.updatedAtMs })
+            repository.saveNotes(updated)
+            state.copy(notes = updated)
+        }
+    }
+
+    fun deleteNote(noteId: String) {
+        _uiState.update { state ->
+            val updated = state.notes.filterNot { it.id == noteId }
+            repository.saveNotes(updated)
+            state.copy(notes = updated, snackbarMessage = "Note deleted")
+        }
+    }
+
+    // SAF File Explorer
+    fun onSafTreePicked(uri: Uri) {
+        val root = repository.saveSafRoot(uri)
+        val roots = repository.loadSafRoots()
+        _uiState.update { it.copy(safRoots = roots, activeSafRoot = root) }
+        openSafRoot(root)
+    }
+
+    fun openSafRoot(root: SafFolderRoot) {
+        val treeUri = Uri.parse(root.uriString)
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            return
+        }
+        _uiState.update {
+            it.copy(
+                activeSafRoot = root,
+                safCrumbs = listOf(SafCrumb(docId, root.displayName))
+            )
+        }
+        loadSafFolder(treeUri, docId)
+    }
+
+    fun openSafDirectory(item: SafFileItem) {
+        val root = _uiState.value.activeSafRoot ?: return
+        if (!item.isDirectory) return
+        _uiState.update { it.copy(safCrumbs = it.safCrumbs + SafCrumb(item.documentId, item.name)) }
+        loadSafFolder(Uri.parse(root.uriString), item.documentId)
+    }
+
+    fun navigateSafUp(): Boolean {
+        val root = _uiState.value.activeSafRoot ?: return false
+        val crumbs = _uiState.value.safCrumbs
+        if (crumbs.size <= 1) return false
+        val next = crumbs.dropLast(1)
+        _uiState.update { it.copy(safCrumbs = next) }
+        loadSafFolder(Uri.parse(root.uriString), next.last().documentId)
+        return true
+    }
+
+    fun deleteSafItem(item: SafFileItem) {
+        val root = _uiState.value.activeSafRoot ?: return
+        val currentDocId = _uiState.value.safCrumbs.lastOrNull()?.documentId ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { repository.deleteSafFile(item.uri) }
+            showMessage(if (ok) "Deleted ${item.name}" else "Unable to delete file")
+            if (ok) loadSafFolder(Uri.parse(root.uriString), currentDocId)
+        }
+    }
+
+    fun openSafItemIntent(item: SafFileItem): Intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(item.uri, item.mimeType.ifBlank { "*/*" })
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private fun loadSafFolder(treeUri: Uri, docId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(safLoading = true) }
+            val files = withContext(Dispatchers.IO) {
+                try { repository.listSafChildren(treeUri, docId) } catch (_: Exception) { emptyList() }
+            }
+            _uiState.update { it.copy(safFiles = files, safLoading = false) }
+        }
+    }
+
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(snackbarMessage = msg) }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+}
