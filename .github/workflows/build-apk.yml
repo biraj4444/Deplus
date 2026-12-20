@@ -33,6 +33,15 @@ jobs:
 
       - name: Build debug APK
         run: |
+          archive_count=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'devicepulse-*.zip' | wc -l)
+          if [ "$archive_count" -ne 1 ]; then
+            echo "Expected exactly one current devicepulse-*.zip archive; found $archive_count."
+            exit 1
+          fi
+          archive=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'devicepulse-*.zip' -print -quit)
+          mkdir -p "$RUNNER_TEMP/pocketscreen"
+          unzip -q "$archive" -d "$RUNNER_TEMP/pocketscreen"
+          cd "$RUNNER_TEMP/pocketscreen"
           keytool -genkeypair -noprompt \
             -keystore debug.keystore \
             -storetype JKS \
@@ -43,13 +52,13 @@ jobs:
             -keysize 2048 \
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
-          chmod +x ./gradlew
+          chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: pocketscreen-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/pocketscreen/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
