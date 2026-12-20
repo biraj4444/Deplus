@@ -4,12 +4,16 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BookmarkItem
 import com.example.data.BrowserTab
+import com.example.data.DisplayFramePreset
 import com.example.data.HistoryItem
 import com.example.data.NoteItem
+import com.example.data.PrivacySettings
 import com.example.data.SafCrumb
 import com.example.data.SafFileItem
 import com.example.data.SafFolderRoot
@@ -33,11 +37,17 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val firstTab = BrowserTab(title = "Google", url = "https://www.google.com")
     private val initialRoots = repository.loadSafRoots()
+    private val initialPrivacy = repository.loadPrivacySettings()
 
     private val _uiState = MutableStateFlow(
         WorkspaceUiState(
-            isFramedMode = repository.isFramedMode(),
+            framePreset = repository.loadFramePreset(),
             deviceStatus = repository.readDeviceStatus(),
+            networkStatus = repository.readNetworkStatus(),
+            privacySettings = initialPrivacy,
+            selectedDohProvider = repository.loadDohProvider(),
+            dnsVpnBlockTrackers = repository.loadDnsVpnBlockTrackers(),
+            dnsVpnLive = com.example.vpn.DnsVpnStateHolder.state.value,
             browserTabs = listOf(firstTab),
             activeBrowserTabId = firstTab.id,
             bookmarks = repository.loadBookmarks(),
@@ -51,15 +61,35 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
+            com.example.vpn.DnsVpnStateHolder.state.collect { live ->
+                _uiState.update { it.copy(dnsVpnLive = live) }
+            }
+        }
+        viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) { repository.queryInstalledApps() }
             _uiState.update { it.copy(installedApps = apps) }
             initialRoots.firstOrNull()?.let { openSafRoot(it) }
         }
         viewModelScope.launch {
             while (isActive) {
-                _uiState.update { it.copy(deviceStatus = repository.readDeviceStatus()) }
-                delay(15_000L)
+                _uiState.update {
+                    it.copy(
+                        deviceStatus = repository.readDeviceStatus(),
+                        networkStatus = repository.readNetworkStatus()
+                    )
+                }
+                delay(5_000L)
             }
+        }
+    }
+
+    fun refreshNetworkNow() {
+        _uiState.update {
+            it.copy(
+                deviceStatus = repository.readDeviceStatus(),
+                networkStatus = repository.readNetworkStatus(),
+                snackbarMessage = "Network status refreshed"
+            )
         }
     }
 
@@ -103,10 +133,78 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun toggleFramedMode() {
-        val next = !_uiState.value.isFramedMode
-        repository.setFramedMode(next)
-        _uiState.update { it.copy(isFramedMode = next) }
+    fun setFramePreset(preset: DisplayFramePreset) {
+        repository.saveFramePreset(preset)
+        _uiState.update { it.copy(framePreset = preset) }
+    }
+
+    fun cycleFramePreset() {
+        val all = DisplayFramePreset.entries
+        val next = all[(all.indexOf(_uiState.value.framePreset) + 1) % all.size]
+        setFramePreset(next)
+        showMessage("Display mode: ${next.label}")
+    }
+
+    fun updatePrivacySettings(transform: (PrivacySettings) -> PrivacySettings) {
+        val updated = transform(_uiState.value.privacySettings)
+        repository.savePrivacySettings(updated)
+        _uiState.update { it.copy(privacySettings = updated) }
+    }
+
+    fun togglePrivacyShield() {
+        val next = !_uiState.value.privacySettings.privacyShieldEnabled
+        updatePrivacySettings { it.copy(privacyShieldEnabled = next) }
+        showMessage(if (next) "Privacy Shield enabled" else "Privacy Shield paused")
+    }
+
+    fun incrementBlockedTracker() {
+        _uiState.update { it.copy(blockedTrackersCount = it.blockedTrackersCount + 1) }
+    }
+
+    fun adjustTextZoom(delta: Int) {
+        updatePrivacySettings {
+            it.copy(textZoomPercent = (it.textZoomPercent + delta).coerceIn(75, 160))
+        }
+    }
+
+    fun resetTextZoom() {
+        updatePrivacySettings { it.copy(textZoomPercent = 100) }
+    }
+
+    fun setDohProvider(provider: com.example.vpn.DohProvider) {
+        repository.saveDohProvider(provider)
+        _uiState.update { it.copy(selectedDohProvider = provider) }
+        com.example.vpn.PocketDnsVpnService.updateConfig(
+            getApplication(),
+            provider,
+            _uiState.value.dnsVpnBlockTrackers
+        )
+        showMessage("DNS provider set to ${provider.label}")
+    }
+
+    fun setDnsVpnBlockTrackers(enabled: Boolean) {
+        repository.saveDnsVpnBlockTrackers(enabled)
+        _uiState.update { it.copy(dnsVpnBlockTrackers = enabled) }
+        com.example.vpn.PocketDnsVpnService.updateConfig(
+            getApplication(),
+            _uiState.value.selectedDohProvider,
+            enabled
+        )
+    }
+
+    fun startBuiltInDnsVpn() {
+        val state = _uiState.value
+        com.example.vpn.PocketDnsVpnService.startService(
+            getApplication(),
+            state.selectedDohProvider,
+            state.dnsVpnBlockTrackers
+        )
+        showMessage("Starting ${state.selectedDohProvider.label} DNS Privacy VPN…")
+    }
+
+    fun stopBuiltInDnsVpn() {
+        com.example.vpn.PocketDnsVpnService.stopService(getApplication())
+        showMessage("DNS Privacy VPN turned off")
     }
 
     fun closeOpenApp(appId: ScreenAppId) {
@@ -133,7 +231,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openUrlInBrowser(rawUrl: String, inNewTab: Boolean = false) {
-        val url = normalizeUrl(rawUrl)
+        val httpsOnly = _uiState.value.privacySettings.let { it.privacyShieldEnabled && it.httpsOnly }
+        val url = normalizeUrl(rawUrl, httpsOnly = httpsOnly)
         _uiState.update { state ->
             val tabs = if (inNewTab || state.browserTabs.isEmpty()) {
                 val newTab = BrowserTab(title = url.substringAfter("://").substringBefore('/'), url = url)
@@ -209,7 +308,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addBookmark(title: String, url: String) {
-        val safeUrl = normalizeUrl(url)
+        val safeUrl = normalizeUrl(url, httpsOnly = false)
         val cleanTitle = title.ifBlank { safeUrl.substringAfter("://").substringBefore('/') }
         _uiState.update { state ->
             val updated = (listOf(BookmarkItem(cleanTitle, safeUrl, "Saved")) +
@@ -222,6 +321,24 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearBrowserHistory() {
         repository.saveHistory(emptyList())
         _uiState.update { it.copy(history = emptyList(), snackbarMessage = "Browsing history cleared") }
+    }
+
+    fun burnBrowserSessionData() {
+        try {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+        } catch (_: Exception) {
+            // Ignore WebView cleanup errors on unsupported emulators
+        }
+        repository.saveHistory(emptyList())
+        _uiState.update {
+            it.copy(
+                history = emptyList(),
+                blockedTrackersCount = 0,
+                snackbarMessage = "Cookies, web storage, and history wiped"
+            )
+        }
     }
 
     // Photos

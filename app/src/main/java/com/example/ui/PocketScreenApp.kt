@@ -1,8 +1,15 @@
 package com.example.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,22 +30,25 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
@@ -51,7 +62,6 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -59,6 +69,8 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -97,6 +109,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.DisplayFramePreset
 import com.example.data.ScreenAppId
 import com.example.data.WorkspaceUiState
 import com.example.ui.apps.AppDrawerInScreen
@@ -107,6 +120,8 @@ import com.example.ui.apps.GmailHubInScreenApp
 import com.example.ui.apps.MultiTabBrowserApp
 import com.example.ui.apps.NotesInScreenApp
 import com.example.ui.apps.PhotosInScreenApp
+import com.example.ui.apps.SmartNetworkInScreenApp
+import com.example.ui.apps.WorkspaceSettingsInScreenApp
 import com.example.ui.apps.YouTubeInScreenApp
 import com.example.ui.theme.MonoFontFamily
 
@@ -122,18 +137,18 @@ private val HomeApps = listOf(
     AppTileMeta(ScreenAppId.YOUTUBE, "YouTube", Icons.Rounded.PlayCircle, Color(0xFFF43F5E)),
     AppTileMeta(ScreenAppId.GMAIL, "Gmail", Icons.Rounded.Email, Color(0xFFEF4444)),
     AppTileMeta(ScreenAppId.PHOTOS, "Photos", Icons.Rounded.PhotoLibrary, Color(0xFF10B981)),
+    AppTileMeta(ScreenAppId.NETWORK, "Network", Icons.Rounded.VpnKey, Color(0xFF2DD4BF)),
     AppTileMeta(ScreenAppId.FILES, "Files", Icons.Rounded.Folder, Color(0xFFF59E0B)),
     AppTileMeta(ScreenAppId.NOTES, "Notes", Icons.Rounded.Description, Color(0xFF818CF8)),
-    AppTileMeta(ScreenAppId.CALCULATOR, "Calc", Icons.Rounded.Calculate, Color(0xFF2DD4BF)),
-    AppTileMeta(ScreenAppId.CLOCK, "Clock", Icons.Rounded.Schedule, Color(0xFF60A5FA))
+    AppTileMeta(ScreenAppId.SETTINGS, "Settings", Icons.Rounded.Settings, Color(0xFF94A3B8))
 )
 
 private val DockApps = listOf(
     AppTileMeta(ScreenAppId.BROWSER, "Browser", Icons.Rounded.Language, Color(0xFF38BDF8)),
     AppTileMeta(ScreenAppId.PHOTOS, "Photos", Icons.Rounded.PhotoLibrary, Color(0xFF10B981)),
-    AppTileMeta(ScreenAppId.GMAIL, "Gmail", Icons.Rounded.Email, Color(0xFFEF4444)),
-    AppTileMeta(ScreenAppId.YOUTUBE, "YouTube", Icons.Rounded.PlayCircle, Color(0xFFF43F5E)),
-    AppTileMeta(ScreenAppId.APPS, "Apps", Icons.Rounded.Apps, Color(0xFF94A3B8))
+    AppTileMeta(ScreenAppId.CALCULATOR, "Calc", Icons.Rounded.Calculate, Color(0xFF2DD4BF)),
+    AppTileMeta(ScreenAppId.CLOCK, "Clock", Icons.Rounded.Schedule, Color(0xFF60A5FA)),
+    AppTileMeta(ScreenAppId.APPS, "Apps", Icons.Rounded.Apps, Color(0xFFCBD5E1))
 )
 
 @Composable
@@ -145,6 +160,41 @@ fun PocketScreenApp(
     val haptic = LocalHapticFeedback.current
     val snackbarHost = remember { SnackbarHostState() }
 
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.startBuiltInDnsVpn()
+        }
+    }
+
+    fun prepareAndStartBuiltInVpn() {
+        val prepareIntent = VpnService.prepare(context)
+        if (prepareIntent != null) {
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            viewModel.startBuiltInDnsVpn()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        prepareAndStartBuiltInVpn()
+    }
+
+    fun toggleBuiltInDnsVpn() {
+        if (state.dnsVpnLive.isRunning) {
+            viewModel.stopBuiltInDnsVpn()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            prepareAndStartBuiltInVpn()
+        }
+    }
+
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (msg != null) {
@@ -153,35 +203,46 @@ fun PocketScreenApp(
         }
     }
 
-    val framed = state.isFramedMode
+    val preset = state.framePreset
+    val isFramed = preset != DisplayFramePreset.FULL
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF04070C))
+            .background(Color(0xFF03060B))
+            .imePadding()
             .then(
-                if (framed) Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)
+                if (isFramed) Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 10.dp, vertical = 8.dp)
                 else Modifier
-            )
+            ),
+        contentAlignment = Alignment.Center
     ) {
+        val maxFrameWidth = when (preset) {
+            DisplayFramePreset.PHONE -> 420.dp
+            DisplayFramePreset.WIDE -> 860.dp
+            DisplayFramePreset.FULL -> maxWidth
+        }
+
         Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(if (framed) 30.dp else 0.dp),
-            border = if (framed) BorderStroke(2.dp, Color(0xFF223447)) else null,
+            modifier = Modifier
+                .widthIn(max = maxFrameWidth)
+                .fillMaxSize(),
+            shape = RoundedCornerShape(if (isFramed) 26.dp else 0.dp),
+            border = if (isFramed) BorderStroke(1.5.dp, Color(0xFF24374A)) else null,
             color = Color(0xFF060B14)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Real Live Android Status Bar (tap to toggle Quick Settings shade)
+                // Live Status Bar (shows real VPN, Privacy Shield, Wi-Fi, Battery!)
                 StatusBar(
                     state = state,
-                    framed = framed,
+                    isFramed = isFramed,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.toggleQuickSettings()
                     }
                 )
 
-                // Active Screen Content Area
+                // Main Content Area
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Crossfade(
                         targetState = state.activeApp,
@@ -204,13 +265,20 @@ fun PocketScreenApp(
                                 activeTabId = state.activeBrowserTabId,
                                 bookmarks = state.bookmarks,
                                 history = state.history,
+                                privacySettings = state.privacySettings,
+                                blockedTrackersCount = state.blockedTrackersCount,
                                 onSelectTab = viewModel::selectBrowserTab,
                                 onCreateTab = viewModel::createBrowserTab,
                                 onCloseTab = viewModel::closeBrowserTab,
                                 onToggleDesktopMode = viewModel::toggleBrowserDesktopMode,
+                                onTogglePrivacyShield = viewModel::togglePrivacyShield,
+                                onTrackerBlocked = viewModel::incrementBlockedTracker,
+                                onAdjustZoom = viewModel::adjustTextZoom,
+                                onResetZoom = viewModel::resetTextZoom,
                                 onPageFinished = viewModel::onBrowserPageFinished,
                                 onAddBookmark = viewModel::addBookmark,
                                 onClearHistory = viewModel::clearBrowserHistory,
+                                onOpenNetworkSettings = { viewModel.launchScreenApp(ScreenAppId.NETWORK) },
                                 onOpenInExternalChrome = { url ->
                                     viewModel.showMessage(viewModel.repository.openInSystemBrowser(url))
                                 },
@@ -218,6 +286,8 @@ fun PocketScreenApp(
                             )
 
                             ScreenAppId.YOUTUBE -> YouTubeInScreenApp(
+                                privacySettings = state.privacySettings,
+                                onTrackerBlocked = viewModel::incrementBlockedTracker,
                                 onOpenNativeYouTube = {
                                     viewModel.showMessage(
                                         viewModel.repository.launchAppOrBrowser(
@@ -259,6 +329,44 @@ fun PocketScreenApp(
                                             "com.google.android.apps.photos",
                                             "https://photos.google.com"
                                         )
+                                    )
+                                },
+                                onExitHome = viewModel::goHome
+                            )
+
+                            ScreenAppId.NETWORK -> SmartNetworkInScreenApp(
+                                networkStatus = state.networkStatus,
+                                privacySettings = state.privacySettings,
+                                blockedTrackersCount = state.blockedTrackersCount,
+                                dohProvider = state.selectedDohProvider,
+                                dnsVpnBlockTrackers = state.dnsVpnBlockTrackers,
+                                dnsVpnLive = state.dnsVpnLive,
+                                onSelectDohProvider = viewModel::setDohProvider,
+                                onToggleDnsVpnBlockTrackers = viewModel::setDnsVpnBlockTrackers,
+                                onStartDnsVpn = viewModel::startBuiltInDnsVpn,
+                                onStopDnsVpn = viewModel::stopBuiltInDnsVpn,
+                                onRefreshNetwork = viewModel::refreshNetworkNow,
+                                onTogglePrivacyShield = viewModel::togglePrivacyShield,
+                                onUpdatePrivacy = viewModel::updatePrivacySettings,
+                                onOpenVpnSettings = {
+                                    viewModel.showMessage(viewModel.repository.openSystemVpnSettings())
+                                },
+                                onOpenNetworkSettings = {
+                                    viewModel.showMessage(viewModel.repository.openSystemNetworkSettings())
+                                },
+                                onBurnData = viewModel::burnBrowserSessionData,
+                                onExitHome = viewModel::goHome
+                            )
+
+                            ScreenAppId.SETTINGS -> WorkspaceSettingsInScreenApp(
+                                framePreset = state.framePreset,
+                                privacySettings = state.privacySettings,
+                                onSelectFrame = viewModel::setFramePreset,
+                                onUpdatePrivacy = viewModel::updatePrivacySettings,
+                                onOpenNetworkApp = { viewModel.launchScreenApp(ScreenAppId.NETWORK) },
+                                onOpenSystemSettings = {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     )
                                 },
                                 onExitHome = viewModel::goHome
@@ -326,23 +434,24 @@ fun PocketScreenApp(
                         )
                     }
 
-                    // Quick Settings Shade Overlay
+                    // Quick Controls Shade Overlay
                     androidx.compose.animation.AnimatedVisibility(
                         visible = state.showQuickSettings,
                         enter = fadeIn() + slideInVertically { -it / 2 },
                         exit = fadeOut() + slideOutVertically { -it / 2 }
                     ) {
                         QuickSettingsShade(
-                            framed = framed,
+                            framePreset = preset,
+                            privacyShieldOn = state.privacySettings.privacyShieldEnabled,
+                            builtInDnsVpnOn = state.dnsVpnLive.isRunning,
+                            systemVpnOn = state.networkStatus.isVpnActive,
                             openCount = state.openApps.size,
-                            onToggleFrame = viewModel::toggleFramedMode,
-                            onClearHistory = viewModel::clearBrowserHistory,
+                            onCycleFrame = viewModel::cycleFramePreset,
+                            onToggleShield = viewModel::togglePrivacyShield,
+                            onToggleDnsVpn = ::toggleBuiltInDnsVpn,
+                            onOpenNetwork = { viewModel.launchScreenApp(ScreenAppId.NETWORK) },
+                            onOpenSettings = { viewModel.launchScreenApp(ScreenAppId.SETTINGS) },
                             onCloseAll = viewModel::closeAllOpenApps,
-                            onOpenAndroidSettings = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            },
                             onDismiss = viewModel::toggleQuickSettings
                         )
                     }
@@ -353,9 +462,9 @@ fun PocketScreenApp(
                     )
                 }
 
-                // Real Android 3-Button Virtual Navigation Bar
+                // Virtual Android 3-Button Navigation Bar
                 VirtualAndroidNavBar(
-                    framed = framed,
+                    isFramed = isFramed,
                     hasOpenApps = state.openApps.isNotEmpty(),
                     onBack = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -382,7 +491,7 @@ fun PocketScreenApp(
 @Composable
 private fun StatusBar(
     state: WorkspaceUiState,
-    framed: Boolean,
+    isFramed: Boolean,
     onClick: () -> Unit
 ) {
     val st = state.deviceStatus
@@ -391,14 +500,14 @@ private fun StatusBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF050A12))
-            .then(if (!framed) Modifier.statusBarsPadding() else Modifier)
+            .then(if (!isFramed) Modifier.statusBarsPadding() else Modifier)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
             .testTag("virtual_status_bar"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = st.clockText,
                 style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
@@ -408,33 +517,37 @@ private fun StatusBar(
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color(0xFF132234))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
-                Text(
-                    text = activeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF2DD4BF)
-                )
+                Text(activeLabel, style = MaterialTheme.typography.labelSmall, color = Color(0xFF2DD4BF), maxLines = 1)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            val vpnActive = st.isVpnActive || state.dnsVpnLive.isRunning
+            if (vpnActive) {
+                Icon(
+                    Icons.Rounded.VpnKey,
+                    contentDescription = if (state.dnsVpnLive.isRunning) "DNS Privacy VPN active" else "System VPN active",
+                    tint = Color(0xFF10B981),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            if (state.privacySettings.privacyShieldEnabled) {
+                Icon(Icons.Rounded.Shield, contentDescription = "Privacy Shield active", tint = Color(0xFF2DD4BF), modifier = Modifier.size(14.dp))
+            }
             Icon(
                 imageVector = if (st.isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
                 contentDescription = st.networkLabel,
                 tint = if (st.isOnline) Color.White else Color(0xFFF59E0B),
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
             Icon(
                 imageVector = if (st.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                 contentDescription = "Battery ${st.batteryPercent}%",
                 tint = if (st.batteryPercent <= 15) Color(0xFFF43F5E) else Color(0xFF10B981),
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Text(
-                text = "${st.batteryPercent}%",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                color = Color.White
-            )
+            Text("${st.batteryPercent}%", style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = Color.White)
         }
     }
 }
@@ -447,8 +560,10 @@ private fun AndroidHomeScreen(
 ) {
     var searchText by remember { mutableStateOf("") }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Wallpaper Background
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val compactHeight = maxHeight < 580.dp
+        val clockSize = if (compactHeight) 40.sp else 54.sp
+
         Image(
             painter = painterResource(id = R.drawable.img_homescreen_wall_1797704469181),
             contentDescription = null,
@@ -461,39 +576,48 @@ private fun AndroidHomeScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF050A12).copy(alpha = 0.55f),
+                            Color(0xFF050A12).copy(alpha = 0.58f),
                             Color(0xFF050A12).copy(alpha = 0.25f),
-                            Color(0xFF050A12).copy(alpha = 0.78f)
+                            Color(0xFF050A12).copy(alpha = 0.80f)
                         )
                     )
                 )
         )
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Clock & Search Widget Section
+            // Top Clock & Search Section
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(if (compactHeight) 4.dp else 14.dp))
                 Text(
                     text = state.deviceStatus.clockText,
                     style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 58.sp,
+                        fontSize = clockSize,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold
                     ),
                     color = Color.White
                 )
+                val statusTag = when {
+                    state.dnsVpnLive.isRunning -> "DNS VPN ON"
+                    state.networkStatus.isVpnActive -> "VPN ON"
+                    state.privacySettings.privacyShieldEnabled -> "Shield ON"
+                    else -> state.networkStatus.transport
+                }
                 Text(
-                    text = state.deviceStatus.dateText,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "${state.deviceStatus.dateText} • $statusTag",
+                    style = MaterialTheme.typography.labelLarge,
                     color = Color(0xFFCBD5E1)
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(if (compactHeight) 12.dp else 18.dp))
                 OutlinedTextField(
                     value = searchText,
                     onValueChange = { searchText = it },
@@ -508,8 +632,8 @@ private fun AndroidHomeScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(99.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF0C1826).copy(alpha = 0.9f),
-                        unfocusedContainerColor = Color(0xFF0C1826).copy(alpha = 0.78f),
+                        focusedContainerColor = Color(0xFF0C1826).copy(alpha = 0.92f),
+                        unfocusedContainerColor = Color(0xFF0C1826).copy(alpha = 0.80f),
                         focusedBorderColor = Color(0xFF2DD4BF),
                         unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
                         focusedTextColor = Color.White,
@@ -526,28 +650,35 @@ private fun AndroidHomeScreen(
                 )
             }
 
-            // Middle App Grid (2x4)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                items(HomeApps, key = { it.id.name }) { app ->
-                    HomeAppIcon(meta = app, showLabel = true, onClick = { onLaunchApp(app.id) })
+            Spacer(Modifier.height(14.dp))
+
+            // 2x4 Responsive App Grid (explicit height calculation prevents scroll conflicts)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                HomeApps.chunked(4).forEach { rowApps ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        rowApps.forEach { app ->
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                HomeAppIcon(meta = app, showLabel = true, onClick = { onLaunchApp(app.id) })
+                            }
+                        }
+                    }
                 }
             }
 
-            // Bottom Frosted Glass Dock
+            Spacer(Modifier.height(18.dp))
+
+            // Frosted Glass Dock
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                color = Color(0xFF0B1522).copy(alpha = 0.72f),
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF0B1522).copy(alpha = 0.76f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -568,7 +699,7 @@ private fun HomeAppIcon(
 ) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(4.dp)
             .testTag("home_icon_${meta.id.name.lowercase()}"),
@@ -576,8 +707,8 @@ private fun HomeAppIcon(
     ) {
         Box(
             modifier = Modifier
-                .size(if (showLabel) 56.dp else 48.dp)
-                .clip(RoundedCornerShape(if (showLabel) 18.dp else 15.dp))
+                .size(if (showLabel) 54.dp else 48.dp)
+                .clip(RoundedCornerShape(if (showLabel) 17.dp else 14.dp))
                 .background(meta.accent.copy(alpha = 0.22f)),
             contentAlignment = Alignment.Center
         ) {
@@ -585,14 +716,14 @@ private fun HomeAppIcon(
                 imageVector = meta.icon,
                 contentDescription = meta.label,
                 tint = meta.accent,
-                modifier = Modifier.size(if (showLabel) 30.dp else 26.dp)
+                modifier = Modifier.size(if (showLabel) 28.dp else 24.dp)
             )
         }
         if (showLabel) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = meta.label,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -614,9 +745,9 @@ private fun RecentsSwitcherOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF050A12).copy(alpha = 0.90f))
+            .background(Color(0xFF050A12).copy(alpha = 0.92f))
             .clickable(onClick = onDismiss)
-            .padding(20.dp)
+            .padding(18.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -628,20 +759,20 @@ private fun RecentsSwitcherOverlay(
                 style = MaterialTheme.typography.headlineSmall,
                 color = Color.White
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             if (openApps.isNotEmpty()) {
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp)
                 ) {
                     items(openApps, key = { it.name }) { appId ->
                         val meta = (HomeApps + DockApps).firstOrNull { it.id == appId }
                             ?: AppTileMeta(appId, appId.title, Icons.Rounded.Apps, Color(0xFF2DD4BF))
                         Surface(
                             modifier = Modifier
-                                .width(190.dp)
-                                .height(260.dp)
-                                .clip(RoundedCornerShape(24.dp))
+                                .width(170.dp)
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(22.dp))
                                 .clickable { onSelectApp(appId) },
                             color = Color(0xFF132030),
                             border = BorderStroke(
@@ -650,7 +781,7 @@ private fun RecentsSwitcherOverlay(
                             )
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxSize().padding(14.dp),
+                                modifier = Modifier.fillMaxSize().padding(12.dp),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
@@ -658,7 +789,7 @@ private fun RecentsSwitcherOverlay(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(meta.label, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                    Text(meta.label, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1)
                                     IconButton(onClick = { onCloseApp(appId) }) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Close ${meta.label}", tint = Color(0xFFCBD5E1))
                                     }
@@ -666,26 +797,20 @@ private fun RecentsSwitcherOverlay(
                                 Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                     Box(
                                         modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(RoundedCornerShape(20.dp))
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(18.dp))
                                             .background(meta.accent.copy(alpha = 0.2f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(meta.icon, contentDescription = null, tint = meta.accent, modifier = Modifier.size(34.dp))
+                                        Icon(meta.icon, contentDescription = null, tint = meta.accent, modifier = Modifier.size(30.dp))
                                     }
                                 }
-                                Text(
-                                    "Tap to resume",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF94A3B8),
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Text("Tap to resume", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(18.dp))
                 OutlinedButton(onClick = onClearAll, modifier = Modifier.height(48.dp)) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
@@ -698,30 +823,36 @@ private fun RecentsSwitcherOverlay(
 
 @Composable
 private fun QuickSettingsShade(
-    framed: Boolean,
+    framePreset: DisplayFramePreset,
+    privacyShieldOn: Boolean,
+    builtInDnsVpnOn: Boolean,
+    systemVpnOn: Boolean,
     openCount: Int,
-    onToggleFrame: () -> Unit,
-    onClearHistory: () -> Unit,
+    onCycleFrame: () -> Unit,
+    onToggleShield: () -> Unit,
+    onToggleDnsVpn: () -> Unit,
+    onOpenNetwork: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCloseAll: () -> Unit,
-    onOpenAndroidSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(Color.Black.copy(alpha = 0.62f))
             .clickable(onClick = onDismiss)
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp)
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState())
                 .clickable(enabled = false) {},
             shape = RoundedCornerShape(24.dp),
             color = Color(0xFF111C2A),
             border = BorderStroke(1.dp, Color(0xFF25374B))
         ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -734,35 +865,47 @@ private fun QuickSettingsShade(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(
-                        label = if (framed) "Full Screen" else "Device Frame",
-                        icon = if (framed) Icons.Rounded.Fullscreen else Icons.Rounded.PhoneAndroid,
-                        active = framed,
-                        modifier = Modifier.weight(1f),
-                        onClick = onToggleFrame
+                        label = if (builtInDnsVpnOn) "DNS VPN ON" else "DNS VPN OFF",
+                        icon = Icons.Rounded.VpnKey,
+                        active = builtInDnsVpnOn,
+                        modifier = Modifier.weight(1f).testTag("quick_tile_dns_vpn"),
+                        onClick = onToggleDnsVpn
                     )
                     QuickTile(
-                        label = "Clear History",
-                        icon = Icons.Rounded.DeleteSweep,
-                        active = false,
+                        label = if (privacyShieldOn) "Shield ON" else "Shield OFF",
+                        icon = Icons.Rounded.Shield,
+                        active = privacyShieldOn,
                         modifier = Modifier.weight(1f),
-                        onClick = onClearHistory
+                        onClick = onToggleShield
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickTile(
-                        label = "Close ($openCount)",
-                        icon = Icons.Rounded.Close,
-                        active = false,
+                        label = if (systemVpnOn || builtInDnsVpnOn) "VPN Details" else "Network / VPN",
+                        icon = Icons.Rounded.Wifi,
+                        active = systemVpnOn,
                         modifier = Modifier.weight(1f),
-                        onClick = onCloseAll
+                        onClick = onOpenNetwork
                     )
                     QuickTile(
-                        label = "OS Settings",
-                        icon = Icons.Rounded.Settings,
-                        active = false,
+                        label = framePreset.label,
+                        icon = Icons.Rounded.PhoneAndroid,
+                        active = framePreset != DisplayFramePreset.FULL,
                         modifier = Modifier.weight(1f),
-                        onClick = onOpenAndroidSettings
+                        onClick = onCycleFrame
                     )
+                }
+                OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Display & Browser Settings", color = Color.White)
+                }
+                if (openCount > 0) {
+                    OutlinedButton(onClick = onCloseAll, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Close All Windows ($openCount)", color = Color.White)
+                    }
                 }
                 Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
                     Text("Done")
@@ -782,17 +925,17 @@ private fun QuickTile(
 ) {
     Surface(
         modifier = modifier
-            .height(64.dp)
+            .height(58.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         color = if (active) Color(0xFF2DD4BF) else Color(0xFF1A293B)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = if (active) Color(0xFF041413) else Color(0xFF38BDF8))
+            Icon(icon, contentDescription = null, tint = if (active) Color(0xFF041413) else Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
@@ -806,7 +949,7 @@ private fun QuickTile(
 
 @Composable
 private fun VirtualAndroidNavBar(
-    framed: Boolean,
+    isFramed: Boolean,
     hasOpenApps: Boolean,
     onBack: () -> Unit,
     onHome: () -> Unit,
@@ -816,7 +959,7 @@ private fun VirtualAndroidNavBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF050A12))
-            .then(if (!framed) Modifier.navigationBarsPadding() else Modifier)
+            .then(if (!isFramed) Modifier.navigationBarsPadding() else Modifier)
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
@@ -828,11 +971,7 @@ private fun VirtualAndroidNavBar(
             Icon(Icons.Rounded.Circle, contentDescription = "Home", tint = Color(0xFF2DD4BF), modifier = Modifier.size(16.dp))
         }
         IconButton(onClick = onRecents, modifier = Modifier.testTag("nav_virtual_recents")) {
-            Icon(
-                Icons.Rounded.CropSquare,
-                contentDescription = "Recents",
-                tint = if (hasOpenApps) Color.White else Color(0xFF94A3B8)
-            )
+            Icon(Icons.Rounded.CropSquare, contentDescription = "Recents", tint = if (hasOpenApps) Color.White else Color(0xFF94A3B8))
         }
     }
 }

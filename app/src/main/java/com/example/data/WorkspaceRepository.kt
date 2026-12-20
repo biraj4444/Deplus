@@ -8,7 +8,9 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -18,6 +20,54 @@ import java.util.Locale
 class WorkspaceRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun readNetworkStatus(): NetworkStatusInfo {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork
+            val caps = network?.let { cm.getNetworkCapabilities(it) }
+            val lp = network?.let { cm.getLinkProperties(it) }
+
+            val isVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val transport = when {
+                caps == null -> "Offline"
+                isVpn && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi + VPN"
+                isVpn && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile + VPN"
+                isVpn -> "VPN Active"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                else -> "Online"
+            }
+
+            val privateDnsActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp?.isPrivateDnsActive == true
+            } else {
+                false
+            }
+            val privateDnsServer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp?.privateDnsServerName
+            } else {
+                null
+            }
+
+            NetworkStatusInfo(
+                transport = transport,
+                isOnline = online,
+                isValidated = validated,
+                isVpnActive = isVpn,
+                isPrivateDnsActive = privateDnsActive,
+                privateDnsServer = privateDnsServer,
+                downstreamKbps = caps?.linkDownstreamBandwidthKbps ?: 0,
+                upstreamKbps = caps?.linkUpstreamBandwidthKbps ?: 0,
+                isMetered = cm.isActiveNetworkMetered
+            )
+        } catch (_: Exception) {
+            NetworkStatusInfo(transport = "Unknown", isOnline = false)
+        }
+    }
 
     fun readDeviceStatus(): DeviceStatusInfo {
         val now = Date()
@@ -31,24 +81,15 @@ class WorkspaceRepository(private val context: Context) {
         val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
 
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        val netLabel = when {
-            caps == null -> "Offline"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Eth"
-            else -> "Online"
-        }
-
+        val net = readNetworkStatus()
         return DeviceStatusInfo(
             clockText = clock,
             dateText = date,
             batteryPercent = pct,
             isCharging = charging,
-            isOnline = online,
-            networkLabel = netLabel
+            isOnline = net.isOnline,
+            isVpnActive = net.isVpnActive,
+            networkLabel = net.transport
         )
     }
 
@@ -87,7 +128,7 @@ class WorkspaceRepository(private val context: Context) {
     }
 
     fun openInSystemBrowser(url: String): String {
-        val safeUrl = normalizeUrl(url)
+        val safeUrl = normalizeUrl(url, httpsOnly = false)
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -112,16 +153,91 @@ class WorkspaceRepository(private val context: Context) {
         }
     }
 
-    // Persistent frame mode preference
-    fun isFramedMode(): Boolean = prefs.getBoolean(KEY_FRAMED, false)
-    fun setFramedMode(framed: Boolean) = prefs.edit().putBoolean(KEY_FRAMED, framed).apply()
+    fun openSystemVpnSettings(): String {
+        val vpnIntent = Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(vpnIntent)
+            "Opened System VPN Settings"
+        } catch (_: Exception) {
+            openSystemNetworkSettings()
+        }
+    }
+
+    fun openSystemNetworkSettings(): String {
+        val netIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(netIntent)
+            "Opened Network & Private DNS Settings"
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Opened System Settings"
+            } catch (_: Exception) {
+                "Settings unavailable"
+            }
+        }
+    }
+
+    // Persistent display frame preset
+    fun loadFramePreset(): DisplayFramePreset {
+        val name = prefs.getString(KEY_FRAME_PRESET, DisplayFramePreset.FULL.name)
+        return DisplayFramePreset.entries.firstOrNull { it.name == name } ?: DisplayFramePreset.FULL
+    }
+
+    fun saveFramePreset(preset: DisplayFramePreset) {
+        prefs.edit().putString(KEY_FRAME_PRESET, preset.name).apply()
+    }
+
+    // Persistent Built-in DNS Privacy VPN preferences
+    fun loadDohProvider(): com.example.vpn.DohProvider {
+        val name = prefs.getString(KEY_DOH_PROVIDER, com.example.vpn.DohProvider.CLOUDFLARE.name)
+        return com.example.vpn.DohProvider.entries.firstOrNull { it.name == name }
+            ?: com.example.vpn.DohProvider.CLOUDFLARE
+    }
+
+    fun saveDohProvider(provider: com.example.vpn.DohProvider) {
+        prefs.edit().putString(KEY_DOH_PROVIDER, provider.name).apply()
+    }
+
+    fun loadDnsVpnBlockTrackers(): Boolean = prefs.getBoolean(KEY_DNS_VPN_BLOCK, true)
+
+    fun saveDnsVpnBlockTrackers(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DNS_VPN_BLOCK, enabled).apply()
+    }
+
+    // Persistent Privacy Shield Settings
+    fun loadPrivacySettings(): PrivacySettings {
+        return PrivacySettings(
+            privacyShieldEnabled = prefs.getBoolean(KEY_PRIV_SHIELD, true),
+            blockTrackers = prefs.getBoolean(KEY_PRIV_TRACKERS, true),
+            httpsOnly = prefs.getBoolean(KEY_PRIV_HTTPS, true),
+            maskDeviceInfo = prefs.getBoolean(KEY_PRIV_MASK_DEVICE, true),
+            blockThirdPartyCookies = prefs.getBoolean(KEY_PRIV_3P_COOKIES, true),
+            sendDntHeader = prefs.getBoolean(KEY_PRIV_DNT, true),
+            dataSaverImagesOff = prefs.getBoolean(KEY_PRIV_DATA_SAVER, false),
+            textZoomPercent = prefs.getInt(KEY_TEXT_ZOOM, 100).coerceIn(75, 160)
+        )
+    }
+
+    fun savePrivacySettings(s: PrivacySettings) {
+        prefs.edit()
+            .putBoolean(KEY_PRIV_SHIELD, s.privacyShieldEnabled)
+            .putBoolean(KEY_PRIV_TRACKERS, s.blockTrackers)
+            .putBoolean(KEY_PRIV_HTTPS, s.httpsOnly)
+            .putBoolean(KEY_PRIV_MASK_DEVICE, s.maskDeviceInfo)
+            .putBoolean(KEY_PRIV_3P_COOKIES, s.blockThirdPartyCookies)
+            .putBoolean(KEY_PRIV_DNT, s.sendDntHeader)
+            .putBoolean(KEY_PRIV_DATA_SAVER, s.dataSaverImagesOff)
+            .putInt(KEY_TEXT_ZOOM, s.textZoomPercent.coerceIn(75, 160))
+            .apply()
+    }
 
     // Persistent Notes
     fun loadNotes(): List<NoteItem> {
         val raw = prefs.getString(KEY_NOTES, null) ?: return listOf(
             NoteItem(
                 title = "Welcome to PocketScreen",
-                content = "Use the bottom navigation bar to switch apps, tap Recents (□) to jump between open windows, or tap the status bar for Quick Settings.",
+                content = "Tap the status bar for Quick Controls, Network & Frame Presets. Use Browser Privacy Shield to block trackers and mask your exact device model.",
                 pinned = true
             )
         )
@@ -307,7 +423,17 @@ class WorkspaceRepository(private val context: Context) {
 
     companion object {
         private const val PREFS_NAME = "pocket_screen_prefs"
-        private const val KEY_FRAMED = "display_framed_mode"
+        private const val KEY_FRAME_PRESET = "display_frame_preset"
+        private const val KEY_DOH_PROVIDER = "dns_vpn_doh_provider"
+        private const val KEY_DNS_VPN_BLOCK = "dns_vpn_block_trackers"
+        private const val KEY_PRIV_SHIELD = "privacy_shield_enabled"
+        private const val KEY_PRIV_TRACKERS = "privacy_block_trackers"
+        private const val KEY_PRIV_HTTPS = "privacy_https_only"
+        private const val KEY_PRIV_MASK_DEVICE = "privacy_mask_device"
+        private const val KEY_PRIV_3P_COOKIES = "privacy_block_3p_cookies"
+        private const val KEY_PRIV_DNT = "privacy_send_dnt"
+        private const val KEY_PRIV_DATA_SAVER = "privacy_data_saver"
+        private const val KEY_TEXT_ZOOM = "browser_text_zoom_pct"
         private const val KEY_NOTES = "workspace_notes_json"
         private const val KEY_HISTORY = "browser_history_json"
         private const val KEY_BOOKMARKS = "browser_bookmarks_json"

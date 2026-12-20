@@ -14,8 +14,39 @@ enum class ScreenAppId(val title: String) {
     NOTES("Notes"),
     CALCULATOR("Calculator"),
     CLOCK("Clock"),
+    NETWORK("Network"),
+    SETTINGS("Settings"),
     APPS("All Apps")
 }
+
+enum class DisplayFramePreset(val label: String) {
+    FULL("Full Screen"),
+    PHONE("Phone Frame"),
+    WIDE("Wide Frame")
+}
+
+data class PrivacySettings(
+    val privacyShieldEnabled: Boolean = true,
+    val blockTrackers: Boolean = true,
+    val httpsOnly: Boolean = true,
+    val maskDeviceInfo: Boolean = true,
+    val blockThirdPartyCookies: Boolean = true,
+    val sendDntHeader: Boolean = true,
+    val dataSaverImagesOff: Boolean = false,
+    val textZoomPercent: Int = 100
+)
+
+data class NetworkStatusInfo(
+    val transport: String = "Checking…",
+    val isOnline: Boolean = true,
+    val isValidated: Boolean = false,
+    val isVpnActive: Boolean = false,
+    val isPrivateDnsActive: Boolean = false,
+    val privateDnsServer: String? = null,
+    val downstreamKbps: Int = 0,
+    val upstreamKbps: Int = 0,
+    val isMetered: Boolean = false
+)
 
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
@@ -56,6 +87,7 @@ data class DeviceStatusInfo(
     val batteryPercent: Int = 100,
     val isCharging: Boolean = false,
     val isOnline: Boolean = true,
+    val isVpnActive: Boolean = false,
     val networkLabel: String = "Wi-Fi"
 )
 
@@ -84,12 +116,17 @@ data class WorkspaceUiState(
     val openApps: List<ScreenAppId> = emptyList(),
     val showRecents: Boolean = false,
     val showQuickSettings: Boolean = false,
-    val isFramedMode: Boolean = false,
+    val framePreset: DisplayFramePreset = DisplayFramePreset.FULL,
     val deviceStatus: DeviceStatusInfo = DeviceStatusInfo(),
+    val networkStatus: NetworkStatusInfo = NetworkStatusInfo(),
+    val privacySettings: PrivacySettings = PrivacySettings(),
+    val blockedTrackersCount: Int = 0,
+    val selectedDohProvider: com.example.vpn.DohProvider = com.example.vpn.DohProvider.CLOUDFLARE,
+    val dnsVpnBlockTrackers: Boolean = true,
+    val dnsVpnLive: com.example.vpn.DnsVpnLiveState = com.example.vpn.DnsVpnLiveState(),
     // Multi-tab browser state
     val browserTabs: List<BrowserTab> = listOf(BrowserTab(title = "Google", url = "https://www.google.com")),
     val activeBrowserTabId: String = "",
-    val youtubeUrl: String = "https://m.youtube.com",
     val bookmarks: List<BookmarkItem> = defaultBookmarks(),
     val history: List<HistoryItem> = emptyList(),
     // Photos inside display
@@ -109,22 +146,23 @@ data class WorkspaceUiState(
 
 fun defaultBookmarks(): List<BookmarkItem> = listOf(
     BookmarkItem("Google", "https://www.google.com", "Search"),
+    BookmarkItem("DuckDuckGo", "https://duckduckgo.com", "Private"),
     BookmarkItem("YouTube", "https://m.youtube.com", "Video"),
     BookmarkItem("Wikipedia", "https://en.m.wikipedia.org", "Wiki"),
     BookmarkItem("BBC News", "https://www.bbc.com/news", "News"),
     BookmarkItem("GitHub", "https://github.com", "Code"),
     BookmarkItem("Weather", "https://www.weather.com", "Live"),
-    BookmarkItem("Drive Web", "https://drive.google.com", "Cloud"),
     BookmarkItem("Maps Web", "https://maps.google.com", "Maps")
 )
 
-fun normalizeUrl(input: String): String {
+fun normalizeUrl(input: String, httpsOnly: Boolean = false): String {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return "https://www.google.com"
-    if (trimmed.startsWith("https://", ignoreCase = true) ||
-        trimmed.startsWith("http://", ignoreCase = true)
-    ) {
+    if (trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed
+    }
+    if (trimmed.startsWith("http://", ignoreCase = true)) {
+        return if (httpsOnly) "https://" + trimmed.substring(7) else trimmed
     }
     val isDomain = !trimmed.contains(' ') && trimmed.contains('.')
     return if (isDomain) {
@@ -142,4 +180,13 @@ fun formatBytesSimple(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
     return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+fun formatBandwidth(kbps: Int): String {
+    if (kbps <= 0) return "—"
+    return if (kbps >= 1000) {
+        String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000.0)
+    } else {
+        "$kbps Kbps"
+    }
 }
