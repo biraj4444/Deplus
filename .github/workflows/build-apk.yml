@@ -33,12 +33,12 @@ jobs:
 
       - name: Build debug APK
         run: |
-          archive_count=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'devicepulse-*.zip' | wc -l)
+          archive_count=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name '*.zip' | wc -l)
           if [ "$archive_count" -ne 1 ]; then
-            echo "Expected exactly one current devicepulse-*.zip archive; found $archive_count."
+            echo "Expected exactly one current project ZIP archive; found $archive_count."
             exit 1
           fi
-          archive=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'devicepulse-*.zip' -print -quit)
+          archive=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name '*.zip' -print -quit)
           mkdir -p "$RUNNER_TEMP/pocketscreen"
           unzip -q "$archive" -d "$RUNNER_TEMP/pocketscreen"
           cd "$RUNNER_TEMP/pocketscreen"
