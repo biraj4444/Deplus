@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.BookmarkItem
 import com.example.data.BrowserTab
 import com.example.data.DisplayFramePreset
+import com.example.data.DownloadItem
 import com.example.data.HistoryItem
 import com.example.data.NoteItem
 import com.example.data.PrivacySettings
@@ -18,8 +19,14 @@ import com.example.data.SafCrumb
 import com.example.data.SafFileItem
 import com.example.data.SafFolderRoot
 import com.example.data.ScreenAppId
+import com.example.data.VaultAndDownloadStore
+import com.example.data.VaultItem
+import com.example.data.VaultItemType
+import com.example.data.WallpaperMode
 import com.example.data.WorkspaceRepository
 import com.example.data.WorkspaceUiState
+import com.example.data.defaultBookmarks
+import com.example.data.defaultHomeApps
 import com.example.data.normalizeUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -34,6 +41,7 @@ import kotlinx.coroutines.withContext
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
 
     val repository = WorkspaceRepository(application.applicationContext)
+    val store = VaultAndDownloadStore(application.applicationContext)
 
     private val firstTab = BrowserTab(title = "Google", url = "https://www.google.com")
     private val initialRoots = repository.loadSafRoots()
@@ -42,6 +50,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         WorkspaceUiState(
             framePreset = repository.loadFramePreset(),
+            wallpaperMode = store.loadWallpaperMode(),
+            customWallpaperPath = store.getCustomWallpaperPath(),
+            homeApps = store.loadHomeApps(),
             deviceStatus = repository.readDeviceStatus(),
             networkStatus = repository.readNetworkStatus(),
             privacySettings = initialPrivacy,
@@ -52,6 +63,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             activeBrowserTabId = firstTab.id,
             bookmarks = repository.loadBookmarks(),
             history = repository.loadHistory(),
+            downloads = store.loadDownloads(),
+            vaultHasPin = store.hasVaultPin(),
+            vaultUnlocked = false,
+            vaultItems = emptyList(),
             notes = repository.loadNotes(),
             safRoots = initialRoots,
             activeSafRoot = initialRoots.firstOrNull()
@@ -96,11 +111,14 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun launchScreenApp(appId: ScreenAppId) {
         _uiState.update { state ->
             val updatedOpen = (listOf(appId) + state.openApps.filterNot { it == appId }).distinct()
+            val lockedOnReopen = if (appId != ScreenAppId.STORE) false else state.vaultUnlocked
             state.copy(
                 activeApp = appId,
                 openApps = updatedOpen,
                 showRecents = false,
-                showQuickSettings = false
+                showQuickSettings = false,
+                showEditHomeApps = false,
+                vaultUnlocked = if (appId == ScreenAppId.STORE) state.vaultUnlocked else lockedOnReopen
             )
         }
     }
@@ -110,7 +128,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 activeApp = null,
                 showRecents = false,
-                showQuickSettings = false
+                showQuickSettings = false,
+                showEditHomeApps = false,
+                vaultUnlocked = false
             )
         }
     }
@@ -143,6 +163,53 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val next = all[(all.indexOf(_uiState.value.framePreset) + 1) % all.size]
         setFramePreset(next)
         showMessage("Display mode: ${next.label}")
+    }
+
+    // Wallpaper controls
+    fun setWallpaperMode(mode: WallpaperMode) {
+        store.saveWallpaperMode(mode)
+        _uiState.update { it.copy(wallpaperMode = mode, snackbarMessage = "Wallpaper: ${mode.label}") }
+    }
+
+    fun setCustomWallpaper(uri: Uri) {
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) { store.saveCustomWallpaper(uri) }
+            if (path != null) {
+                _uiState.update {
+                    it.copy(
+                        wallpaperMode = WallpaperMode.CUSTOM,
+                        customWallpaperPath = path,
+                        snackbarMessage = "Custom wallpaper applied"
+                    )
+                }
+            } else {
+                showMessage("Could not load selected image")
+            }
+        }
+    }
+
+    // Home Screen App Insert / Remove
+    fun toggleEditHomeApps(show: Boolean) {
+        _uiState.update { it.copy(showEditHomeApps = show, showQuickSettings = false) }
+    }
+
+    fun toggleHomeApp(appId: ScreenAppId) {
+        _uiState.update { state ->
+            val current = state.homeApps
+            val updated = if (current.contains(appId)) {
+                if (current.size <= 1) current else current.filterNot { it == appId }
+            } else {
+                current + appId
+            }
+            store.saveHomeApps(updated)
+            state.copy(homeApps = updated)
+        }
+    }
+
+    fun resetHomeApps() {
+        val defaults = defaultHomeApps()
+        store.saveHomeApps(defaults)
+        _uiState.update { it.copy(homeApps = defaults, snackbarMessage = "Home apps reset to default") }
     }
 
     fun updatePrivacySettings(transform: (PrivacySettings) -> PrivacySettings) {
@@ -312,9 +379,31 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val cleanTitle = title.ifBlank { safeUrl.substringAfter("://").substringBefore('/') }
         _uiState.update { state ->
             val updated = (listOf(BookmarkItem(cleanTitle, safeUrl, "Saved")) +
-                state.bookmarks.filterNot { it.url == safeUrl }).take(24)
+                state.bookmarks.filterNot { it.url == safeUrl }).take(40)
             repository.saveBookmarks(updated)
-            state.copy(bookmarks = updated, snackbarMessage = "Bookmarked $cleanTitle")
+            state.copy(bookmarks = updated, snackbarMessage = "Saved $cleanTitle")
+        }
+    }
+
+    fun removeBookmark(url: String) {
+        _uiState.update { state ->
+            val updated = state.bookmarks.filterNot { it.url == url }
+            repository.saveBookmarks(updated)
+            state.copy(bookmarks = updated, snackbarMessage = "Bookmark removed")
+        }
+    }
+
+    fun resetBookmarks() {
+        val defaults = defaultBookmarks()
+        repository.saveBookmarks(defaults)
+        _uiState.update { it.copy(bookmarks = defaults, snackbarMessage = "Bookmarks reset") }
+    }
+
+    fun removeHistoryItem(url: String, visitedAtMs: Long) {
+        _uiState.update { state ->
+            val updated = state.history.filterNot { it.url == url && it.visitedAtMs == visitedAtMs }
+            repository.saveHistory(updated)
+            state.copy(history = updated, snackbarMessage = "History item removed")
         }
     }
 
@@ -336,8 +425,198 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 history = emptyList(),
                 blockedTrackersCount = 0,
-                snackbarMessage = "Cookies, web storage, and history wiped"
+                snackbarMessage = "Cookies, web storage, and history cleared"
             )
+        }
+    }
+
+    // Downloads
+    fun startDownload(url: String, contentDisposition: String? = null, mimeType: String? = null) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloading = true, snackbarMessage = "Downloading…") }
+            val result = withContext(Dispatchers.IO) {
+                store.downloadUrlToInternal(url, contentDisposition, mimeType)
+            }
+            val updated = withContext(Dispatchers.IO) { store.loadDownloads() }
+            result.fold(
+                onSuccess = { item ->
+                    _uiState.update {
+                        it.copy(
+                            downloads = updated,
+                            isDownloading = false,
+                            snackbarMessage = "Downloaded ${item.fileName}"
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloading = false,
+                            snackbarMessage = "Download failed: ${err.message ?: "Error"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun saveTextSnapshotToDownloads(title: String, body: String, extension: String = "txt") {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.saveTextFileToDownloads(title, body, extension)
+            }
+            val updated = withContext(Dispatchers.IO) { store.loadDownloads() }
+            result.fold(
+                onSuccess = { item ->
+                    _uiState.update {
+                        it.copy(downloads = updated, snackbarMessage = "Saved ${item.fileName}")
+                    }
+                },
+                onFailure = { showMessage("Save failed: ${it.message ?: "Error"}") }
+            )
+        }
+    }
+
+    fun deleteDownload(id: String) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { store.deleteDownload(id) }
+            _uiState.update { it.copy(downloads = updated, snackbarMessage = "Download removed") }
+        }
+    }
+
+    fun saveDownloadToDevice(item: DownloadItem) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.saveLocalFileToDevice(item.localPath, item.fileName, item.mimeType)
+            }
+            showMessage(result.getOrElse { it.message ?: "Unable to save to device" })
+        }
+    }
+
+    fun copyDownloadToVault(item: DownloadItem) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { store.copyDownloadToVault(item) }
+            val unlocked = _uiState.value.vaultUnlocked
+            val items = if (unlocked) withContext(Dispatchers.IO) { store.loadVaultItems() } else _uiState.value.vaultItems
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(vaultItems = items, snackbarMessage = "Saved privately to Store")
+                    }
+                },
+                onFailure = { showMessage(it.message ?: "Unable to copy to Store") }
+            )
+        }
+    }
+
+    // Secret Store / Vault (4-digit PIN)
+    fun setupVaultPin(pin: String): Boolean {
+        val ok = store.setVaultPin(pin)
+        if (ok) {
+            val items = store.loadVaultItems()
+            _uiState.update {
+                it.copy(
+                    vaultHasPin = true,
+                    vaultUnlocked = true,
+                    vaultItems = items,
+                    snackbarMessage = "Store 4-digit PIN set"
+                )
+            }
+        }
+        return ok
+    }
+
+    fun unlockVault(pin: String): Boolean {
+        val ok = store.verifyVaultPin(pin)
+        if (ok) {
+            val items = store.loadVaultItems()
+            _uiState.update { it.copy(vaultUnlocked = true, vaultItems = items) }
+        }
+        return ok
+    }
+
+    fun lockVault() {
+        _uiState.update { it.copy(vaultUnlocked = false, vaultItems = emptyList()) }
+    }
+
+    fun saveVaultNote(existingId: String?, title: String, content: String) {
+        if (title.isBlank() && content.isBlank()) return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                store.saveVaultNote(existingId, title, content)
+            }
+            _uiState.update { it.copy(vaultItems = updated, snackbarMessage = "Secret note saved") }
+        }
+    }
+
+    fun addMediaToVault(uris: List<Uri>, type: VaultItemType) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var count = 0
+            withContext(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    if (store.importUriIntoVault(uri, type).isSuccess) count++
+                }
+            }
+            val updated = withContext(Dispatchers.IO) { store.loadVaultItems() }
+            _uiState.update {
+                it.copy(
+                    vaultItems = updated,
+                    snackbarMessage = if (count > 0) "Added $count item(s) to Store" else "Could not import media"
+                )
+            }
+        }
+    }
+
+    fun deleteVaultItem(id: String) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) { store.deleteVaultItem(id) }
+            _uiState.update { it.copy(vaultItems = updated, snackbarMessage = "Removed from Store") }
+        }
+    }
+
+    fun saveVaultItemToDevice(item: VaultItem) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                if (item.type == VaultItemType.NOTE) {
+                    store.saveTextToDeviceDownloads(item.title, item.content)
+                } else {
+                    val path = item.localPath ?: return@withContext Result.failure(IllegalStateException("Missing file"))
+                    store.saveLocalFileToDevice(path, item.fileName.ifBlank { item.title }, item.mimeType)
+                }
+            }
+            showMessage(result.getOrElse { it.message ?: "Unable to save to device" })
+        }
+    }
+
+    fun saveNoteToDevice(note: NoteItem) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.saveTextToDeviceDownloads(note.title, note.content)
+            }
+            showMessage(result.getOrElse { it.message ?: "Unable to save note" })
+        }
+    }
+
+    fun moveNoteToVault(note: NoteItem) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.saveVaultNote(null, note.title, note.content) }
+            if (_uiState.value.vaultUnlocked) {
+                val updated = withContext(Dispatchers.IO) { store.loadVaultItems() }
+                _uiState.update { it.copy(vaultItems = updated, snackbarMessage = "Copied note to Store") }
+            } else {
+                showMessage("Copied note to Store")
+            }
+        }
+    }
+
+    fun saveGalleryPhotoToDevice(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.saveUriToDevice(uri, "photo_${System.currentTimeMillis()}.jpg", "image/jpeg")
+            }
+            showMessage(result.getOrElse { it.message ?: "Unable to save image" })
         }
     }
 

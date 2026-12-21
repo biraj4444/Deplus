@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,9 +41,11 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +80,8 @@ fun PhotosInScreenApp(
     photos: List<Uri>,
     onAddPhotos: (List<Uri>) -> Unit,
     onRemovePhoto: (Uri) -> Unit,
+    onSavePhotoToDevice: (Uri) -> Unit,
+    onSavePhotoToVault: (Uri) -> Unit,
     onOpenGooglePhotos: () -> Unit,
     onExitHome: () -> Unit
 ) {
@@ -93,12 +98,9 @@ fun PhotosInScreenApp(
         if (previewUri != null) previewUri = null else onExitHome()
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -107,29 +109,36 @@ fun PhotosInScreenApp(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
                 Text(
-                    text = if (previewUri != null) "Photo Viewer" else "Photos (${photos.size})",
-                    style = MaterialTheme.typography.titleMedium
+                    text = if (previewUri != null) "Photo" else "Photos (${photos.size})",
+                    style = MaterialTheme.typography.titleLarge
                 )
             }
             Row {
-                if (previewUri != null) {
+                val active = previewUri
+                if (active != null) {
+                    IconButton(onClick = { onSavePhotoToDevice(active) }) {
+                        Icon(Icons.Rounded.SaveAlt, contentDescription = "Save to device")
+                    }
+                    IconButton(onClick = { onSavePhotoToVault(active) }) {
+                        Icon(Icons.Rounded.Lock, contentDescription = "Save to Store")
+                    }
                     IconButton(onClick = {
-                        val target = previewUri
                         previewUri = null
-                        if (target != null) onRemovePhoto(target)
+                        onRemovePhoto(active)
                     }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove photo", tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove photo")
                     }
                 } else {
                     IconButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                         Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Add photos")
                     }
-                }
-                IconButton(onClick = onOpenGooglePhotos) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open Google Photos")
+                    IconButton(onClick = onOpenGooglePhotos) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open Google Photos")
+                    }
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         val current = previewUri
         if (current != null) {
@@ -142,24 +151,19 @@ fun PhotosInScreenApp(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .size(68.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(38.dp)
-                    )
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(34.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("In-Screen Photo Gallery", style = MaterialTheme.typography.titleLarge)
+                Text("Photo Gallery", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Select images with Android's zero-permission Photo Picker to view and pinch-to-zoom directly inside this screen.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "Pick images to view, pinch-to-zoom, save to device, or copy privately to your Store vault.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
@@ -167,7 +171,7 @@ fun PhotosInScreenApp(
                 Button(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     modifier = Modifier.height(48.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -177,11 +181,12 @@ fun PhotosInScreenApp(
                 OutlinedButton(
                     onClick = onOpenGooglePhotos,
                     modifier = Modifier.height(48.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Open Google Photos App")
+                    Text("Open Google Photos")
                 }
             }
         } else {
@@ -197,9 +202,11 @@ fun PhotosInScreenApp(
                     Surface(
                         modifier = Modifier
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { previewUri = uri },
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         if (thumb != null) {
                             Image(
@@ -292,48 +299,39 @@ fun GmailHubInScreenApp(
 ) {
     BackHandler { onExitHome() }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onExitHome) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
-            Text("Gmail & Mail Hub", style = MaterialTheme.typography.titleMedium)
+            Text("Gmail", style = MaterialTheme.typography.titleLarge)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(24.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(76.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFEF4444).copy(alpha = 0.16f)),
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Rounded.Email,
-                    contentDescription = null,
-                    tint = Color(0xFFEF4444),
-                    modifier = Modifier.size(40.dp)
-                )
+                Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(36.dp))
             }
             Spacer(Modifier.height(16.dp))
             Text("Gmail Workspace", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -341,44 +339,45 @@ fun GmailHubInScreenApp(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(
-                        "Google blocks account sign-in inside embedded in-app browsers (403 disallowed_useragent). Use the buttons below to open your real Gmail app or signed-in Chrome browser safely.",
+                        "Google blocks sign-in inside embedded in-app browsers. Open your real Gmail app or external browser to sign in safely.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             Spacer(Modifier.height(22.dp))
             Button(
                 onClick = onOpenGmailApp,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White)
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Rounded.Email, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Open Gmail App", fontWeight = FontWeight.Bold)
+                Text("Open Gmail App", fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onOpenGmailInChrome,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Icon(Icons.Rounded.Language, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Open Gmail Web in Chrome")
+                Text("Open Gmail in Browser")
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onComposeEmail,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Compose New Email")
+                Text("Compose Email")
             }
         }
     }

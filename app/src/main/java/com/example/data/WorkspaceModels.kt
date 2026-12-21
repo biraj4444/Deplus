@@ -10,6 +10,8 @@ enum class ScreenAppId(val title: String) {
     YOUTUBE("YouTube"),
     GMAIL("Gmail"),
     PHOTOS("Photos"),
+    STORE("Store"),
+    DOWNLOADS("Downloads"),
     FILES("Files"),
     NOTES("Notes"),
     CALCULATOR("Calculator"),
@@ -19,10 +21,17 @@ enum class ScreenAppId(val title: String) {
     APPS("All Apps")
 }
 
+enum class WallpaperMode(val label: String) {
+    BLACK("Pure Black"),
+    MONO_ART("Mono Art"),
+    MINIMAL_GRID("Grid"),
+    CUSTOM("Photo")
+}
+
 enum class DisplayFramePreset(val label: String) {
-    FULL("Full Screen"),
-    PHONE("Phone Frame"),
-    WIDE("Wide Frame")
+    FULL("Full"),
+    PHONE("Compact"),
+    WIDE("Wide")
 }
 
 data class PrivacySettings(
@@ -111,11 +120,43 @@ data class SafCrumb(
     val name: String
 )
 
+data class DownloadItem(
+    val id: String = UUID.randomUUID().toString(),
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val sourceUrl: String,
+    val localPath: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+enum class VaultItemType(val label: String) {
+    NOTE("Note"),
+    IMAGE("Image"),
+    VIDEO("Video")
+}
+
+data class VaultItem(
+    val id: String = UUID.randomUUID().toString(),
+    val type: VaultItemType,
+    val title: String,
+    val content: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val localPath: String? = null,
+    val sizeBytes: Long = 0L,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 data class WorkspaceUiState(
     val activeApp: ScreenAppId? = null,
     val openApps: List<ScreenAppId> = emptyList(),
     val showRecents: Boolean = false,
     val showQuickSettings: Boolean = false,
+    val showEditHomeApps: Boolean = false,
+    val wallpaperMode: WallpaperMode = WallpaperMode.BLACK,
+    val customWallpaperPath: String? = null,
+    val homeApps: List<ScreenAppId> = defaultHomeApps(),
     val framePreset: DisplayFramePreset = DisplayFramePreset.FULL,
     val deviceStatus: DeviceStatusInfo = DeviceStatusInfo(),
     val networkStatus: NetworkStatusInfo = NetworkStatusInfo(),
@@ -129,6 +170,13 @@ data class WorkspaceUiState(
     val activeBrowserTabId: String = "",
     val bookmarks: List<BookmarkItem> = defaultBookmarks(),
     val history: List<HistoryItem> = emptyList(),
+    // Downloads
+    val downloads: List<DownloadItem> = emptyList(),
+    val isDownloading: Boolean = false,
+    // Secret Store / Vault (4-digit PIN)
+    val vaultHasPin: Boolean = false,
+    val vaultUnlocked: Boolean = false,
+    val vaultItems: List<VaultItem> = emptyList(),
     // Photos inside display
     val selectedPhotos: List<Uri> = emptyList(),
     // Notes
@@ -142,6 +190,21 @@ data class WorkspaceUiState(
     // Installed apps
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val snackbarMessage: String? = null
+)
+
+fun defaultHomeApps(): List<ScreenAppId> = listOf(
+    ScreenAppId.BROWSER,
+    ScreenAppId.YOUTUBE,
+    ScreenAppId.GMAIL,
+    ScreenAppId.PHOTOS,
+    ScreenAppId.STORE,
+    ScreenAppId.DOWNLOADS,
+    ScreenAppId.NETWORK,
+    ScreenAppId.FILES,
+    ScreenAppId.NOTES,
+    ScreenAppId.CALCULATOR,
+    ScreenAppId.CLOCK,
+    ScreenAppId.SETTINGS
 )
 
 fun defaultBookmarks(): List<BookmarkItem> = listOf(

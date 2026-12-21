@@ -35,22 +35,27 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +77,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -233,8 +240,12 @@ fun NotesInScreenApp(
     onSaveNote: (id: String?, title: String, content: String) -> Unit,
     onTogglePin: (String) -> Unit,
     onDeleteNote: (String) -> Unit,
+    onSaveNoteToDevice: (NoteItem) -> Unit,
+    onCopyNoteToVault: (NoteItem) -> Unit,
+    onShowMessage: (String) -> Unit,
     onExitHome: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     var editingNote by remember { mutableStateOf<NoteItem?>(null) }
     var isCreating by remember { mutableStateOf(false) }
     var titleInput by remember { mutableStateOf("") }
@@ -248,13 +259,13 @@ fun NotesInScreenApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (isCreating || editingNote != null) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -262,29 +273,48 @@ fun NotesInScreenApp(
                     IconButton(onClick = { isCreating = false; editingNote = null }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to notes")
                     }
-                    TextButton(
-                        onClick = {
-                            onSaveNote(editingNote?.id, titleInput, bodyInput)
-                            isCreating = false
-                            editingNote = null
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            clipboard.setText(AnnotatedString(listOf(titleInput, bodyInput).filter { it.isNotBlank() }.joinToString("\n\n")))
+                            onShowMessage("Note copied")
+                        }) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text")
                         }
-                    ) {
-                        Text("Save", fontWeight = FontWeight.Bold)
+                        editingNote?.let { note ->
+                            IconButton(onClick = { onSaveNoteToDevice(note.copy(title = titleInput.ifBlank { note.title }, content = bodyInput)) }) {
+                                Icon(Icons.Rounded.SaveAlt, contentDescription = "Save to device")
+                            }
+                            IconButton(onClick = { onCopyNoteToVault(note.copy(title = titleInput.ifBlank { note.title }, content = bodyInput)) }) {
+                                Icon(Icons.Rounded.Lock, contentDescription = "Copy to Store")
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                onSaveNote(editingNote?.id, titleInput, bodyInput)
+                                isCreating = false
+                                editingNote = null
+                            }
+                        ) {
+                            Text("Save", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Column(modifier = Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = titleInput,
                         onValueChange = { titleInput = it },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Title") },
-                        singleLine = true
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
                     )
                     OutlinedTextField(
                         value = bodyInput,
                         onValueChange = { bodyInput = it },
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        placeholder = { Text("Write note...") }
+                        placeholder = { Text("Write note…") },
+                        shape = RoundedCornerShape(12.dp)
                     )
                 }
             }
@@ -293,47 +323,50 @@ fun NotesInScreenApp(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onExitHome) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
-                    Text("Notes (${notes.size})", style = MaterialTheme.typography.titleMedium)
+                    Text("Notes (${notes.size})", style = MaterialTheme.typography.titleLarge)
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(14.dp),
+                    contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(notes, key = { it.id }) { note ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     editingNote = note
                                     titleInput = note.title
                                     bodyInput = note.content
                                 },
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+                                Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.padding(top = 2.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(note.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(note.content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = { onTogglePin(note.id) }) {
-                                    Icon(Icons.Rounded.PushPin, contentDescription = "Pin note", tint = if (note.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                                    Icon(Icons.Rounded.PushPin, contentDescription = "Pin note", tint = if (note.pinned) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(onClick = { onDeleteNote(note.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete note", tint = MaterialTheme.colorScheme.error)
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete note")
                                 }
                             }
                         }
@@ -347,6 +380,8 @@ fun NotesInScreenApp(
                     titleInput = ""
                     bodyInput = ""
                 },
+                containerColor = Color.White,
+                contentColor = Color.Black,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "New note")
@@ -369,7 +404,7 @@ fun CalculatorInScreenApp(onExitHome: () -> Unit) {
         listOf("0", ".", "⌫", "=")
     )
 
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0A1018))) {
+    Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -377,16 +412,17 @@ fun CalculatorInScreenApp(onExitHome: () -> Unit) {
             IconButton(onClick = onExitHome) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Text("Calculator", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Text("Calculator", style = MaterialTheme.typography.titleLarge, color = Color.White)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.End
         ) {
-            Text(expr.ifEmpty { " " }, style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily), color = Color(0xFF94A3B8), maxLines = 2)
+            Text(expr.ifEmpty { " " }, style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             Spacer(Modifier.height(6.dp))
-            Text(result, style = MaterialTheme.typography.displayLarge.copy(fontFamily = MonoFontFamily, fontSize = 46.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(result, style = MaterialTheme.typography.displayLarge.copy(fontFamily = MonoFontFamily, fontSize = 44.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -397,22 +433,19 @@ fun CalculatorInScreenApp(onExitHome: () -> Unit) {
                     row.forEach { key ->
                         val isOp = key in listOf("÷", "×", "−", "+", "=")
                         val bg = when {
-                            key == "=" -> Color(0xFF2DD4BF)
-                            key == "C" -> Color(0xFF4C0519)
-                            isOp -> Color(0xFF173147)
-                            else -> Color(0xFF16202E)
+                            key == "=" -> Color.White
+                            isOp -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            else -> Color.Black
                         }
                         val fg = when {
-                            key == "=" -> Color(0xFF041413)
-                            key == "C" -> Color(0xFFFDA4AF)
-                            isOp -> Color(0xFF38BDF8)
+                            key == "=" -> Color.Black
                             else -> Color.White
                         }
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(60.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     when (key) {
                                         "C" -> { expr = ""; result = "0" }
@@ -431,7 +464,9 @@ fun CalculatorInScreenApp(onExitHome: () -> Unit) {
                                         }
                                     }
                                 },
-                            color = bg
+                            shape = RoundedCornerShape(14.dp),
+                            color = bg,
+                            border = BorderStroke(1.dp, if (key == "=") Color.White else MaterialTheme.colorScheme.outline)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (key == "⌫") {

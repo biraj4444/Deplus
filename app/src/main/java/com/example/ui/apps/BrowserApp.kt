@@ -17,6 +17,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,30 +45,38 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,7 +84,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +101,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -97,7 +117,7 @@ import com.example.data.HistoryItem
 import com.example.data.PrivacySettings
 import com.example.data.PrivacyTrackerBlocker
 import com.example.data.normalizeUrl
-import com.example.ui.theme.MonoFontFamily
+import org.json.JSONTokener
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
@@ -118,11 +138,17 @@ fun MultiTabBrowserApp(
     onResetZoom: () -> Unit,
     onPageFinished: (tabId: String, title: String, url: String) -> Unit,
     onAddBookmark: (title: String, url: String) -> Unit,
+    onRemoveBookmark: (url: String) -> Unit,
     onClearHistory: () -> Unit,
+    onStartDownload: (url: String, contentDisposition: String?, mimeType: String?) -> Unit,
+    onSavePageSnapshot: (title: String, text: String) -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenInExternalChrome: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     onExitHome: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     var urlInput by remember(activeTab.id) { mutableStateOf(activeTab.url) }
     var progress by remember { mutableIntStateOf(0) }
@@ -131,15 +157,20 @@ fun MultiTabBrowserApp(
     var pageError by remember { mutableStateOf<String?>(null) }
     var showTabDrawer by remember { mutableStateOf(false) }
     var showLibrary by remember { mutableStateOf(false) }
+    var showControlPanel by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var longPressTarget by remember { mutableStateOf<Pair<String, Boolean>?>(null) } // url to isImage
 
-    // Track last applied config to prevent infinite reload loops on redirects!
     var lastLoadedTabId by remember { mutableStateOf(activeTab.id) }
     var lastDesktopMode by remember { mutableStateOf(activeTab.isDesktopMode) }
     var lastMaskDevice by remember { mutableStateOf(privacySettings.maskDeviceInfo) }
+
+    val isBookmarked = remember(bookmarks, activeTab.url) {
+        bookmarks.any { it.url == activeTab.url }
+    }
 
     val loadSafeUrl: (String) -> Unit = { raw ->
         val httpsOnly = privacySettings.privacyShieldEnabled && privacySettings.httpsOnly
@@ -147,6 +178,7 @@ fun MultiTabBrowserApp(
         pageError = null
         urlInput = target
         showLibrary = false
+        showControlPanel = false
         val headers = PrivacyTrackerBlocker.privacyHeaders(privacySettings)
         if (headers.isNotEmpty()) {
             webViewRef?.loadUrl(target, headers)
@@ -155,7 +187,6 @@ fun MultiTabBrowserApp(
         }
     }
 
-    // Apply tab switches & UA toggles cleanly without looping on redirects
     LaunchedEffect(activeTab.id, activeTab.isDesktopMode, privacySettings.maskDeviceInfo) {
         val wv = webViewRef ?: return@LaunchedEffect
         val uaChanged = (lastDesktopMode != activeTab.isDesktopMode) ||
@@ -176,7 +207,6 @@ fun MultiTabBrowserApp(
         }
     }
 
-    // Dynamically update zoom, images & cookie policy without reloading the page
     LaunchedEffect(privacySettings) {
         val wv = webViewRef ?: return@LaunchedEffect
         wv.settings.textZoom = privacySettings.textZoomPercent
@@ -185,12 +215,59 @@ fun MultiTabBrowserApp(
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, accept3p)
     }
 
+    fun copySelectedOrPageText() {
+        val wv = webViewRef
+        if (wv == null) {
+            clipboard.setText(AnnotatedString(activeTab.url))
+            onShowMessage("Link copied")
+            return
+        }
+        wv.evaluateJavascript("(window.getSelection ? window.getSelection().toString() : '')") { raw ->
+            val decoded = try {
+                val parsed = JSONTokener(raw ?: "\"\"").nextValue()
+                parsed?.toString().orEmpty().trim()
+            } catch (_: Exception) {
+                ""
+            }
+            if (decoded.isNotEmpty()) {
+                clipboard.setText(AnnotatedString(decoded))
+                onShowMessage("Selected text copied")
+            } else {
+                clipboard.setText(AnnotatedString("${activeTab.title}\n${activeTab.url}"))
+                onShowMessage("Page title & link copied")
+            }
+        }
+    }
+
+    fun saveCurrentPageSnapshot() {
+        val wv = webViewRef
+        if (wv == null) {
+            onSavePageSnapshot(activeTab.title, activeTab.url)
+            return
+        }
+        wv.evaluateJavascript("(document.body ? document.body.innerText : '')") { raw ->
+            val decoded = try {
+                JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            val body = buildString {
+                appendLine(activeTab.title)
+                appendLine(activeTab.url)
+                appendLine()
+                append(decoded.ifBlank { "No readable text found." })
+            }
+            onSavePageSnapshot(activeTab.title.ifBlank { "webpage" }, body)
+        }
+    }
+
     BackHandler {
         when {
             customVideoView != null -> {
                 customViewCallback?.onCustomViewHidden()
                 customVideoView = null
             }
+            showControlPanel -> showControlPanel = false
             showTabDrawer -> showTabDrawer = false
             showLibrary -> showLibrary = false
             webViewRef?.canGoBack() == true -> {
@@ -210,13 +287,13 @@ fun MultiTabBrowserApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Address Bar
+            // Minimal Casual App Address Bar (NO top control strip — all controls live in right 3-dot panel!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -231,7 +308,7 @@ fun MultiTabBrowserApp(
                     },
                     modifier = Modifier.testTag("browser_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
                 }
 
                 OutlinedTextField(
@@ -243,12 +320,20 @@ fun MultiTabBrowserApp(
                     singleLine = true,
                     shape = RoundedCornerShape(99.dp),
                     textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     leadingIcon = {
                         val secure = urlInput.startsWith("https://", ignoreCase = true)
                         Icon(
                             imageVector = if (secure) Icons.Rounded.Lock else Icons.Rounded.Public,
                             contentDescription = if (secure) "HTTPS secure" else "HTTP",
-                            tint = if (secure) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (secure) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                     },
@@ -260,7 +345,7 @@ fun MultiTabBrowserApp(
                             Icon(Icons.Rounded.Refresh, contentDescription = "Reload page", modifier = Modifier.size(18.dp))
                         }
                     },
-                    placeholder = { Text("Search or enter URL") },
+                    placeholder = { Text("Search or enter URL", style = MaterialTheme.typography.bodySmall) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(
                         onGo = { loadSafeUrl(urlInput) }
@@ -268,7 +353,11 @@ fun MultiTabBrowserApp(
                 )
 
                 IconButton(
-                    onClick = { showTabDrawer = !showTabDrawer; showLibrary = false },
+                    onClick = {
+                        showTabDrawer = !showTabDrawer
+                        showLibrary = false
+                        showControlPanel = false
+                    },
                     modifier = Modifier.testTag("browser_tabs_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -280,16 +369,26 @@ fun MultiTabBrowserApp(
                         )
                     }
                 }
+
+                IconButton(
+                    onClick = {
+                        showControlPanel = !showControlPanel
+                        showTabDrawer = false
+                        showLibrary = false
+                    },
+                    modifier = Modifier.testTag("browser_more_button")
+                ) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Browser controls menu", tint = MaterialTheme.colorScheme.primary)
+                }
             }
 
-            // Quick Tab Strip for instant multi-page switching
             if (tabs.size > 1) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .background(MaterialTheme.colorScheme.background)
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -298,6 +397,10 @@ fun MultiTabBrowserApp(
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectTab(tab.id) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             label = {
                                 Text(
                                     tab.title.take(18),
@@ -310,9 +413,7 @@ fun MultiTabBrowserApp(
                                 Icon(
                                     Icons.Rounded.Close,
                                     contentDescription = "Close tab",
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .clickable { onCloseTab(tab.id) }
+                                    modifier = Modifier.size(14.dp).clickable { onCloseTab(tab.id) }
                                 )
                             }
                         )
@@ -323,101 +424,13 @@ fun MultiTabBrowserApp(
                 }
             }
 
-            // Control Strip: Shield, Zoom (-/100%/+), Desktop/Mobile, Bookmarks, Chrome
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssistChip(
-                    onClick = onTogglePrivacyShield,
-                    label = {
-                        Text(
-                            if (privacySettings.privacyShieldEnabled) "Shield ($blockedTrackersCount)"
-                            else "Shield Off",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.Shield,
-                            contentDescription = "Toggle Privacy Shield",
-                            tint = if (privacySettings.privacyShieldEnabled) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = if (privacySettings.privacyShieldEnabled) Color(0xFF064E3B).copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.surfaceContainer
-                    )
-                )
-                AssistChip(
-                    onClick = { onAdjustZoom(-15) },
-                    label = { Text("−", style = MaterialTheme.typography.labelLarge) },
-                    leadingIcon = { Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(15.dp)) }
-                )
-                AssistChip(
-                    onClick = onResetZoom,
-                    label = {
-                        Text(
-                            "${privacySettings.textZoomPercent}%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily)
-                        )
-                    }
-                )
-                AssistChip(
-                    onClick = { onAdjustZoom(15) },
-                    label = { Text("+", style = MaterialTheme.typography.labelLarge) },
-                    leadingIcon = { Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(15.dp)) }
-                )
-                AssistChip(
-                    onClick = { onToggleDesktopMode(activeTab.id) },
-                    label = { Text(if (activeTab.isDesktopMode) "Desktop" else "Android") },
-                    leadingIcon = {
-                        Icon(
-                            if (activeTab.isDesktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.PhoneAndroid,
-                            contentDescription = "Toggle desktop mode",
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                )
-                AssistChip(
-                    onClick = { showLibrary = !showLibrary; showTabDrawer = false },
-                    label = { Text("Saved") },
-                    leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                )
-                AssistChip(
-                    onClick = { onAddBookmark(activeTab.title, activeTab.url) },
-                    label = { Text("Star") },
-                    leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                )
-                AssistChip(
-                    onClick = onOpenNetworkSettings,
-                    label = { Text("VPN/Net") },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                )
-                AssistChip(
-                    onClick = { onOpenInExternalChrome(activeTab.url) },
-                    label = { Text("Chrome") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                )
-                if (canGoForward) {
-                    AssistChip(
-                        onClick = { webViewRef?.goForward() },
-                        label = { Text("Fwd") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                    )
-                }
-            }
-
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             if (progress in 1..99) {
                 LinearProgressIndicator(
                     progress = { progress / 100f },
-                    modifier = Modifier.fillMaxWidth().height(3.dp)
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                 )
             }
 
@@ -427,7 +440,6 @@ fun MultiTabBrowserApp(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            // Prevent parent Compose containers from stealing touch/scroll events!
                             setOnTouchListener { v, event ->
                                 when (event.actionMasked) {
                                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -438,6 +450,24 @@ fun MultiTabBrowserApp(
                                     }
                                 }
                                 false
+                            }
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                if (!url.isNullOrBlank()) {
+                                    onStartDownload(url, contentDisposition, mimeType)
+                                }
+                            }
+                            setOnLongClickListener { view ->
+                                val wv = view as? WebView ?: return@setOnLongClickListener false
+                                val hit = wv.hitTestResult
+                                val extra = hit.extra
+                                if (!extra.isNullOrBlank() && (extra.startsWith("http://") || extra.startsWith("https://"))) {
+                                    val isImg = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                                        hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                    longPressTarget = extra to isImg
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                             applyWebViewConfig(this, activeTab.isDesktopMode, privacySettings)
                             webViewClient = object : WebViewClient() {
@@ -495,9 +525,8 @@ fun MultiTabBrowserApp(
                                     handler: SslErrorHandler?,
                                     error: SslError?
                                 ) {
-                                    // Never silently bypass invalid certificates
                                     handler?.cancel()
-                                    pageError = "Secure HTTPS connection blocked: untrusted or expired certificate."
+                                    pageError = "Secure HTTPS connection blocked: untrusted certificate."
                                 }
                             }
                             webChromeClient = object : WebChromeClient() {
@@ -509,7 +538,6 @@ fun MultiTabBrowserApp(
                                     origin: String?,
                                     callback: GeolocationPermissions.Callback?
                                 ) {
-                                    // Protect user location when Privacy Shield is active
                                     callback?.invoke(origin, !privacySettings.privacyShieldEnabled, false)
                                 }
 
@@ -530,32 +558,19 @@ fun MultiTabBrowserApp(
                     }
                 )
 
-                // Safe Error Recovery Screen
+                // Error Recovery
                 pageError?.let { errText ->
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.surface
-                    ) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(28.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(
-                                Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(52.dp)
-                            )
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
                             Spacer(Modifier.height(12.dp))
                             Text("Page Could Not Load", style = MaterialTheme.typography.titleLarge)
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                errText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+                            Text(errText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                             Spacer(Modifier.height(18.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = { loadSafeUrl(urlInput) }, modifier = Modifier.height(48.dp)) {
@@ -571,9 +586,9 @@ fun MultiTabBrowserApp(
                     }
                 }
 
-                // Bookmarks & History Overlay
+                // Bookmarks & History Library Overlay
                 if (showLibrary) {
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -584,41 +599,58 @@ fun MultiTabBrowserApp(
                                     FilterChip(
                                         selected = libraryTab == 0,
                                         onClick = { libraryTab = 0 },
-                                        label = { Text("Bookmarks") },
-                                        leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        label = { Text("Saved (${bookmarks.size})") },
+                                        leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        )
                                     )
                                     FilterChip(
                                         selected = libraryTab == 1,
                                         onClick = { libraryTab = 1 },
-                                        label = { Text("History") },
-                                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        label = { Text("History (${history.size})") },
+                                        leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                        )
                                     )
                                 }
                                 IconButton(onClick = { showLibrary = false }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Close library")
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             if (libraryTab == 0) {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                                     items(bookmarks, key = { it.url }) { b ->
                                         Surface(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .clip(RoundedCornerShape(12.dp))
                                                 .clickable { loadSafeUrl(b.url) },
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.background,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(14.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.padding(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    Text(b.title, style = MaterialTheme.typography.titleSmall)
+                                                    Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(b.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
-                                                Text(b.tag, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                                IconButton(onClick = {
+                                                    clipboard.setText(AnnotatedString(b.url))
+                                                    onShowMessage("Link copied")
+                                                }) {
+                                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", modifier = Modifier.size(18.dp))
+                                                }
+                                                IconButton(onClick = { onRemoveBookmark(b.url) }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bookmark", modifier = Modifier.size(18.dp))
+                                                }
                                             }
                                         }
                                     }
@@ -631,17 +663,26 @@ fun MultiTabBrowserApp(
                                         Text("Clear History")
                                     }
                                 }
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     items(history, key = { "${it.url}_${it.visitedAtMs}" }) { h ->
-                                        Column(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .clickable { loadSafeUrl(h.url) }
-                                                .padding(12.dp)
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(h.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(h.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(h.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(h.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            IconButton(onClick = {
+                                                clipboard.setText(AnnotatedString(h.url))
+                                                onShowMessage("Link copied")
+                                            }) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     }
@@ -653,7 +694,7 @@ fun MultiTabBrowserApp(
 
                 // Multi-Tab Switcher Overlay
                 if (showTabDrawer) {
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -679,12 +720,14 @@ fun MultiTabBrowserApp(
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .clickable {
                                                 onSelectTab(tab.id)
                                                 showTabDrawer = false
                                             },
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.background,
+                                        border = BorderStroke(1.dp, if (selected) Color.White else MaterialTheme.colorScheme.outline)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(14.dp),
@@ -705,6 +748,147 @@ fun MultiTabBrowserApp(
                         }
                     }
                 }
+
+                // Right-Side 3-Dot Control Panel (ALL browser controls live here!)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showControlPanel,
+                    enter = fadeIn() + slideInHorizontally { it },
+                    exit = fadeOut() + slideOutHorizontally { it }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .clickable { showControlPanel = false }
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .width(292.dp)
+                                .clickable(enabled = false) {},
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Controls", style = MaterialTheme.typography.titleMedium)
+                                    IconButton(onClick = { showControlPanel = false }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Close controls")
+                                    }
+                                }
+                                // Nav Row
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    IconButton(enabled = canGoForward, onClick = { webViewRef?.goForward(); showControlPanel = false }) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
+                                    }
+                                    IconButton(onClick = { webViewRef?.reload(); showControlPanel = false }) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload")
+                                    }
+                                    IconButton(onClick = {
+                                        if (isBookmarked) onRemoveBookmark(activeTab.url)
+                                        else onAddBookmark(activeTab.title, activeTab.url)
+                                    }) {
+                                        Icon(
+                                            if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                            contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark page"
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(activeTab.url))
+                                        onShowMessage("Link copied")
+                                        showControlPanel = false
+                                    }) {
+                                        Icon(Icons.Rounded.Link, contentDescription = "Copy link")
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                                // Zoom Control
+                                Text("Page Zoom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(onClick = { onAdjustZoom(-15) }, modifier = Modifier.weight(1f).height(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(18.dp))
+                                    }
+                                    OutlinedButton(onClick = onResetZoom, modifier = Modifier.weight(1f).height(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                        Text("${privacySettings.textZoomPercent}%", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    OutlinedButton(onClick = { onAdjustZoom(15) }, modifier = Modifier.weight(1f).height(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+
+                                // Privacy Shield Toggle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Column {
+                                            Text("Privacy Shield", style = MaterialTheme.typography.bodyMedium)
+                                            Text("$blockedTrackersCount trackers blocked", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    Switch(checked = privacySettings.privacyShieldEnabled, onCheckedChange = { onTogglePrivacyShield() })
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                                PanelActionRow(
+                                    icon = if (activeTab.isDesktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.PhoneAndroid,
+                                    label = if (activeTab.isDesktopMode) "Desktop Mode: ON" else "Android Mode: ON",
+                                    onClick = { onToggleDesktopMode(activeTab.id); showControlPanel = false }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.Rounded.Bookmark,
+                                    label = "Saved & History",
+                                    onClick = { showControlPanel = false; showLibrary = true; libraryTab = 0 }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    label = "Copy Selected / Page Text",
+                                    onClick = { copySelectedOrPageText(); showControlPanel = false }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.Rounded.SaveAlt,
+                                    label = "Save Page to Downloads",
+                                    onClick = { saveCurrentPageSnapshot(); showControlPanel = false }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.Rounded.Download,
+                                    label = "View Downloads",
+                                    onClick = { showControlPanel = false; onOpenDownloads() }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.Rounded.VpnKey,
+                                    label = "Network & DNS VPN",
+                                    onClick = { showControlPanel = false; onOpenNetworkSettings() }
+                                )
+                                PanelActionRow(
+                                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    label = "Open in External Browser",
+                                    onClick = { showControlPanel = false; onOpenInExternalChrome(activeTab.url) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -720,6 +904,64 @@ fun MultiTabBrowserApp(
             )
         }
     }
+
+    longPressTarget?.let { (targetUrl, isImage) ->
+        AlertDialog(
+            onDismissRequest = { longPressTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(if (isImage) "Image Options" else "Link Options") },
+            text = {
+                Text(
+                    targetUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        longPressTarget = null
+                        onStartDownload(targetUrl, null, if (isImage) "image/*" else null)
+                    }) { Text(if (isImage) "Download Image" else "Download Link") }
+                    TextButton(onClick = {
+                        longPressTarget = null
+                        clipboard.setText(AnnotatedString(targetUrl))
+                        onShowMessage("Link copied")
+                    }) { Text("Copy Link") }
+                    TextButton(onClick = {
+                        longPressTarget = null
+                        onCreateTab(targetUrl)
+                    }) { Text("Open in New Tab") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { longPressTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PanelActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -727,6 +969,7 @@ fun MultiTabBrowserApp(
 fun YouTubeInScreenApp(
     privacySettings: PrivacySettings,
     onTrackerBlocked: () -> Unit,
+    onStartDownload: (url: String, contentDisposition: String?, mimeType: String?) -> Unit,
     onOpenNativeYouTube: () -> Unit,
     onExitHome: () -> Unit
 ) {
@@ -757,10 +1000,7 @@ fun YouTubeInScreenApp(
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF141418))
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -768,19 +1008,20 @@ fun YouTubeInScreenApp(
                     IconButton(onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() else onExitHome() }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
-                    Text("YouTube Web", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text("YouTube", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { pageError = null; webViewRef?.reload() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = Color.White)
                     }
                     IconButton(onClick = onOpenNativeYouTube) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open YouTube app", tint = Color(0xFFF43F5E))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open YouTube app", tint = Color.White)
                     }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             if (progress in 1..99) {
-                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Color(0xFFF43F5E))
+                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Color.White)
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
@@ -793,6 +1034,9 @@ fun YouTubeInScreenApp(
                                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
                                 }
                                 false
+                            }
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                if (!url.isNullOrBlank()) onStartDownload(url, contentDisposition, mimeType)
                             }
                             applyWebViewConfig(this, desktopMode = false, privacy = privacySettings)
                             settings.mediaPlaybackRequiresUserGesture = false
@@ -834,17 +1078,17 @@ fun YouTubeInScreenApp(
                 )
                 pageError?.let { err ->
                     Column(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF0A1018)).padding(24.dp),
+                        modifier = Modifier.fillMaxSize().background(Color.Black).padding(24.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text("YouTube Could Not Load", style = MaterialTheme.typography.titleLarge, color = Color.White)
                         Spacer(Modifier.height(6.dp))
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8), textAlign = TextAlign.Center)
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = { pageError = null; webViewRef?.reload() }) { Text("Retry") }
-                            OutlinedButton(onClick = onOpenNativeYouTube) { Text("Open App", color = Color.White) }
+                            OutlinedButton(onClick = onOpenNativeYouTube) { Text("Open App") }
                         }
                     }
                 }
@@ -882,19 +1126,20 @@ private fun applyWebViewConfig(
         javaScriptEnabled = true
         domStorageEnabled = true
         javaScriptCanOpenWindowsAutomatically = false
-        allowFileAccess = false
-        allowContentAccess = false
-        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        setSupportMultipleWindows(false)
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
         useWideViewPort = true
         loadWithOverviewMode = true
+        allowFileAccess = false
+        allowContentAccess = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         textZoom = privacy.textZoomPercent
         loadsImagesAutomatically = !privacy.dataSaverImagesOff
         userAgentString = PrivacyTrackerBlocker.resolveUserAgent(
             desktopMode = desktopMode,
             maskDeviceInfo = privacy.privacyShieldEnabled && privacy.maskDeviceInfo
-        )
+        ) ?: WebSettings.getDefaultUserAgent(webView.context)
     }
 }
