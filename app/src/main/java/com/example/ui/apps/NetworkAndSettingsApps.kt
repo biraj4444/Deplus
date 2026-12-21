@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Shield
@@ -74,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BookmarkItem
-import com.example.data.DisplayFramePreset
 import com.example.data.DownloadItem
 import com.example.data.HistoryItem
 import com.example.data.NetworkStatusInfo
@@ -335,7 +333,6 @@ fun SmartNetworkInScreenApp(
 
 @Composable
 fun WorkspaceSettingsInScreenApp(
-    framePreset: DisplayFramePreset,
     wallpaperMode: WallpaperMode,
     privacySettings: PrivacySettings,
     history: List<HistoryItem>,
@@ -350,7 +347,6 @@ fun WorkspaceSettingsInScreenApp(
     onDeleteDownload: (String) -> Unit,
     onOpenDownloadsApp: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onSelectFrame: (DisplayFramePreset) -> Unit,
     onSelectWallpaper: (WallpaperMode) -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onOpenEditHomeApps: () -> Unit,
@@ -528,30 +524,6 @@ fun WorkspaceSettingsInScreenApp(
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Wipe Cookies, Cache & History")
-                    }
-                }
-            }
-
-            // Display Width Preset
-            item {
-                MonoCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.PhoneAndroid, contentDescription = null)
-                        Text("Display Width", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DisplayFramePreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = framePreset == preset,
-                                onClick = { onSelectFrame(preset) },
-                                label = { Text(preset.label, maxLines = 1) },
-                                modifier = Modifier.weight(1f),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color.White,
-                                    selectedLabelColor = Color.Black
-                                )
-                            )
-                        }
                     }
                 }
             }

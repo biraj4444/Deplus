@@ -26,22 +26,24 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -65,7 +67,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Schedule
@@ -118,7 +119,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.data.DisplayFramePreset
 import com.example.data.ScreenAppId
 import com.example.data.WallpaperMode
 import com.example.data.WorkspaceUiState
@@ -159,6 +159,7 @@ private val AllAppMeta: Map<ScreenAppId, AppTileMeta> = mapOf(
     ScreenAppId.APPS to AppTileMeta(ScreenAppId.APPS, "All Apps", Icons.Rounded.Apps)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PocketScreenApp(
     state: WorkspaceUiState,
@@ -217,36 +218,18 @@ fun PocketScreenApp(
         }
     }
 
-    val preset = state.framePreset
-    val isConstrained = preset != DisplayFramePreset.FULL
-
-    BoxWithConstraints(
+    // Standard full-screen casual app layout (no secondary mobile frame border or status chrome).
+    // Reserve the hidden OS bottom navigation / gesture zone (unioned with IME) so WebView
+    // bottom sheets (e.g., video quality pickers) stay fully visible and tappable.
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-        contentAlignment = Alignment.Center
+            .displayCutoutPadding()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBarsIgnoringVisibility))
     ) {
-        val maxFrameWidth = when (preset) {
-            DisplayFramePreset.PHONE -> 420.dp
-            DisplayFramePreset.WIDE -> 860.dp
-            DisplayFramePreset.FULL -> maxWidth
-        }
-
-        Column(
-            modifier = Modifier
-                .widthIn(max = maxFrameWidth)
-                .fillMaxSize()
-                .background(Color.Black)
-                .then(
-                    if (isConstrained) Modifier.border(1.dp, MaterialTheme.colorScheme.outline)
-                    else Modifier
-                )
-        ) {
-            // Main Content Area (NO top status bar, NO timestamp, NO battery, NO top body frame!)
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        // Main Content Area (NO top status bar, NO timestamp, NO battery, NO bottom nav bar)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Crossfade(
                     targetState = state.activeApp,
                     label = "active_screen_app"
@@ -290,6 +273,7 @@ fun PocketScreenApp(
                             },
                             onOpenDownloads = { viewModel.launchScreenApp(ScreenAppId.DOWNLOADS) },
                             onOpenNetworkSettings = { viewModel.launchScreenApp(ScreenAppId.NETWORK) },
+                            onOpenSettings = { viewModel.launchScreenApp(ScreenAppId.SETTINGS) },
                             onOpenInExternalChrome = { url ->
                                 viewModel.showMessage(viewModel.repository.openInSystemBrowser(url))
                             },
@@ -301,6 +285,7 @@ fun PocketScreenApp(
                             privacySettings = state.privacySettings,
                             onTrackerBlocked = viewModel::incrementBlockedTracker,
                             onStartDownload = viewModel::startDownload,
+                            onOpenSettings = { viewModel.launchScreenApp(ScreenAppId.SETTINGS) },
                             onOpenNativeYouTube = {
                                 viewModel.showMessage(
                                     viewModel.repository.launchAppOrBrowser(
@@ -405,7 +390,6 @@ fun PocketScreenApp(
                         )
 
                         ScreenAppId.SETTINGS -> WorkspaceSettingsInScreenApp(
-                            framePreset = state.framePreset,
                             wallpaperMode = state.wallpaperMode,
                             privacySettings = state.privacySettings,
                             history = state.history,
@@ -420,7 +404,6 @@ fun PocketScreenApp(
                             onDeleteDownload = viewModel::deleteDownload,
                             onOpenDownloadsApp = { viewModel.launchScreenApp(ScreenAppId.DOWNLOADS) },
                             onShowMessage = viewModel::showMessage,
-                            onSelectFrame = viewModel::setFramePreset,
                             onSelectWallpaper = viewModel::setWallpaperMode,
                             onPickCustomWallpaper = {
                                 wallpaperPicker.launch(
@@ -525,7 +508,6 @@ fun PocketScreenApp(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        onSelectFrame = viewModel::setFramePreset,
                         onEditHomeApps = { viewModel.toggleEditHomeApps(true) },
                         onOpenNetwork = { viewModel.launchScreenApp(ScreenAppId.NETWORK) },
                         onOpenSettings = { viewModel.launchScreenApp(ScreenAppId.SETTINGS) },
@@ -543,7 +525,6 @@ fun PocketScreenApp(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
                 )
             }
-        }
     }
 
     if (state.showEditHomeApps) {
@@ -756,7 +737,6 @@ private fun RightControlPanelDrawer(
     onResetZoom: () -> Unit,
     onSelectWallpaper: (WallpaperMode) -> Unit,
     onPickCustomWallpaper: () -> Unit,
-    onSelectFrame: (DisplayFramePreset) -> Unit,
     onEditHomeApps: () -> Unit,
     onOpenNetwork: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -851,28 +831,6 @@ private fun RightControlPanelDrawer(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Text("Choose Wallpaper Photo")
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                // Display Frame Mode
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("Display Width", style = MaterialTheme.typography.titleSmall)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DisplayFramePreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = state.framePreset == preset,
-                            onClick = { onSelectFrame(preset) },
-                            label = { Text(preset.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.weight(1f),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color.White,
-                                selectedLabelColor = Color.Black
-                            )
-                        )
-                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)

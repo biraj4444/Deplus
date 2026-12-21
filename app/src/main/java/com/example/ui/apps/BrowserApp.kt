@@ -2,7 +2,6 @@ package com.example.ui.apps
 
 import android.annotation.SuppressLint
 import android.net.http.SslError
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -68,6 +67,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.VpnKey
@@ -100,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -144,6 +145,7 @@ fun MultiTabBrowserApp(
     onSavePageSnapshot: (title: String, text: String) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenInExternalChrome: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     onExitHome: () -> Unit
@@ -435,22 +437,18 @@ fun MultiTabBrowserApp(
             }
 
             // Main WebView / Error Recovery / Overlays
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            setOnTouchListener { v, event ->
-                                when (event.actionMasked) {
-                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    }
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                        v.parent?.requestDisallowInterceptTouchEvent(false)
-                                    }
-                                }
-                                false
-                            }
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
                             setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                                 if (!url.isNullOrBlank()) {
                                     onStartDownload(url, contentDisposition, mimeType)
@@ -881,6 +879,12 @@ fun MultiTabBrowserApp(
                                     onClick = { showControlPanel = false; onOpenNetworkSettings() }
                                 )
                                 PanelActionRow(
+                                    icon = Icons.Rounded.Settings,
+                                    label = "Settings",
+                                    testTag = "browser_settings_button",
+                                    onClick = { showControlPanel = false; onOpenSettings() }
+                                )
+                                PanelActionRow(
                                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                     label = "Open in External Browser",
                                     onClick = { showControlPanel = false; onOpenInExternalChrome(activeTab.url) }
@@ -898,7 +902,13 @@ fun MultiTabBrowserApp(
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
                         (videoView.parent as? ViewGroup)?.removeView(videoView)
-                        addView(videoView)
+                        addView(
+                            videoView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
                     }
                 }
             )
@@ -947,6 +957,7 @@ fun MultiTabBrowserApp(
 private fun PanelActionRow(
     icon: ImageVector,
     label: String,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -955,7 +966,8 @@ private fun PanelActionRow(
             .height(48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 10.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -970,6 +982,7 @@ fun YouTubeInScreenApp(
     privacySettings: PrivacySettings,
     onTrackerBlocked: () -> Unit,
     onStartDownload: (url: String, contentDisposition: String?, mimeType: String?) -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenNativeYouTube: () -> Unit,
     onExitHome: () -> Unit
 ) {
@@ -1014,6 +1027,12 @@ fun YouTubeInScreenApp(
                     IconButton(onClick = { pageError = null; webViewRef?.reload() }) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = Color.White)
                     }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("youtube_settings_button")
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = Color.White)
+                    }
                     IconButton(onClick = onOpenNativeYouTube) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open YouTube app", tint = Color.White)
                     }
@@ -1023,18 +1042,18 @@ fun YouTubeInScreenApp(
             if (progress in 1..99) {
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = Color.White)
             }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            setOnTouchListener { v, event ->
-                                when (event.actionMasked) {
-                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
-                                }
-                                false
-                            }
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
                             setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                                 if (!url.isNullOrBlank()) onStartDownload(url, contentDisposition, mimeType)
                             }
@@ -1101,7 +1120,13 @@ fun YouTubeInScreenApp(
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
                         (videoView.parent as? ViewGroup)?.removeView(videoView)
-                        addView(videoView)
+                        addView(
+                            videoView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
                     }
                 }
             )
